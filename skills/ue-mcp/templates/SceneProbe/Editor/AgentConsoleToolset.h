@@ -1,6 +1,8 @@
 // UAgentConsoleToolset - an MCP tool that runs a console command in the PIE world (or the editor world when no
 // PIE is up). UE 5.8's shipped toolsets have no console tool; this is how an agent reaches cvars, stat commands
-// and the project's own commands such as Agent.SceneState.
+// and the project's own commands such as Agent.SceneState. UE 5.9 ships ConsoleSubsystem.RunConsoleCommand
+// (Runtime/Engine/Private/Console/ConsoleSubsystem.h): it refuses `py` and returns only the log categories the command
+// touched, not its output text - keep this tool on 5.9 when you need what the command printed.
 //
 // Template from the ue-mcp skill (references/scene-probe.md). It must live in an EDITOR module: UToolsetDefinition
 // comes from the ToolsetRegistry plugin, which a game target does not see. Editor module Build.cs:

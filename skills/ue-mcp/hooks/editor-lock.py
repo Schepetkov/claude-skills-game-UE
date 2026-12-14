@@ -19,7 +19,9 @@ Where the lock lives (first that applies):
   UE_PROJECT_DIR        directory holding the .uproject -> <dir>/Saved/AgentLock.json
   otherwise             the first *.uproject found under $CLAUDE_PROJECT_DIR (or cwd), up to 2 levels deep
                         -> <its dir>/Saved/AgentLock.json; no .uproject -> $CLAUDE_PROJECT_DIR/.claude/editor-lock.json
-UE_MCP_TOOL_PREFIX      tool-name prefix of the Unreal MCP server (default mcp__unreal__ - the server key in .mcp.json)
+UE_MCP_TOOL_PREFIX      comma-separated tool-name prefixes of the Unreal MCP server (default
+                        mcp__unreal-mcp__,mcp__unreal__ - the first is what ModelContextProtocol.GenerateClientConfig
+                        writes as the server key in .mcp.json, the second a hand-written "unreal" key)
 UE_EDITOR_DENY          comma-separated operations (names in OPS below) denied outright for every session, e.g.
                         live-coding in a project where a patch re-runs other files' static initializers (unity build)
 
@@ -32,7 +34,8 @@ import re
 import sys
 import time
 
-MCP_PREFIX = os.environ.get("UE_MCP_TOOL_PREFIX", "mcp__unreal__")
+MCP_PREFIXES = tuple(p.strip() for p in os.environ.get("UE_MCP_TOOL_PREFIX", "mcp__unreal-mcp__,mcp__unreal__").split(",")
+                     if p.strip())
 DENIED = {s.strip() for s in os.environ.get("UE_EDITOR_DENY", "").split(",") if s.strip()}
 DENY_WHY = {"live-coding": "Live Coding is off in this project: with a unity build a patch recompiles the whole unity "
                            "blob and re-runs other files' static initializers (console variables registered twice -> "
@@ -40,12 +43,18 @@ DENY_WHY = {"live-coding": "Live Coding is off in this project: with a unity bui
 SHELL_TOOLS = ("Bash", "PowerShell")
 
 # (operation, regex over the tool input, lock seconds, holds after the call, the held operation it ends)
-# MCP patterns are matched against the JSON of call_tool's input (toolset, tool name, arguments).
+# MCP patterns are matched against the JSON of call_tool's input (toolset, tool name, arguments); an MCP call is also
+# checked against SHELL_OPS, because UE 5.9's ShellToolset (RunShellCommand / RunProcess) can start a build or a
+# commandlet from inside the editor.
 MCP_OPS = [
     ("pie-start", r"(start|begin|request|launch)_?(pie|play)|play_?in_?editor", 1200, True, None),
     ("pie-stop", r"(stop|end)_?(pie|play)", 60, False, "pie-start"),
-    ("live-coding", r"live_?coding|compile_?live", 600, False, None),
-    ("load-level", r"(load|open)_?(level|map)", 300, False, None),
+    # the tool, not the toolset name: "LiveCodingToolset" / IsLiveCodingReady must not take the lock
+    ("live-coding", r"(compile|enable|trigger|start)_?live_?coding|live_?coding_?(compile|patch|trigger)|compile_?live",
+     600, False, None),
+    # LoadLevel / load_level, but not LoadLevelInstance or OpenLevelSequenceAsync; console "open <map>" / travel
+    ("load-level", r"(load|open)_?(level|map)(?![a-z0-9_])|\"\s*(open|travel|servertravel)\s+[\w/]", 300, False, None),
+    ("close-editor", r"(exit|quit|close)_?editor(?![a-z0-9_])|request_?exit", 1800, True, None),
 ]
 SHELL_OPS = [
     ("build", r"\bBuild(Editor)?\.(bat|sh)\b|RunUAT|UnrealBuildTool", 1800, False, "close-editor"),
@@ -118,8 +127,8 @@ def drop_lock(path):
 
 def classify(event):
     tool = event.get("tool_name", "")
-    if tool.startswith(MCP_PREFIX):
-        ops = MCP_OPS
+    if tool.startswith(MCP_PREFIXES):
+        ops = MCP_OPS + SHELL_OPS
     elif tool in SHELL_TOOLS:
         ops = SHELL_OPS
     else:

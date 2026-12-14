@@ -1,4 +1,4 @@
-# UMG / Slate optimization checklist — UE 5.8
+# UMG / Slate optimization checklist — UE 5.8 / 5.9
 
 Work top-down. Everything above the fold is worth more than everything below it.
 
@@ -24,7 +24,7 @@ Work top-down. Everything above the fold is worth more than everything below it.
 
 Diagnostic: set `Slate.AlwaysInvalidate 1`. If frame time barely moves, your caching was not doing anything and you can delete the complexity.
 
-Related cvars present in 5.8.1:
+Related cvars present in 5.8.1 and 5.9.0:
 `Slate.EnableGlobalInvalidation`, `Slate.EnableInvalidationPanels`, `Slate.EnableRetainedRendering`, `Slate.EnableRetainedRenderingHittestRemap`, `Slate.DeferRetainedRenderingRenderThread`, `Slate.DynamicInvalidation.Options`, `Slate.AlwaysInvalidate`, `Slate.EnableDesignerRetainedRendering`.
 
 ## Tier 3 — animation
@@ -65,7 +65,7 @@ Every distinct font **size** creates glyph atlas entries. Many arbitrary sizes �
 - Measure: `Slate.DumpFontCacheStats`.
 - Related: `Slate.EnableFontAntiAliasing`, `Slate.EnableLegacyFontHinting`, `Slate.DefaultTextShapingMethod`.
 
-## Debug command index (verified in 5.8.1 source)
+## Debug command index (verified in 5.8.1 source, re-checked in 5.9.0)
 
 | Command | Use |
 |---|---|

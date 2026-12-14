@@ -1,12 +1,12 @@
 ---
 name: ue-ui
-description: Unreal Engine 5.8 UI/UX — UMG and Slate, CommonUI, the 5.8 Unified Input System (Enhanced Input + Common Input merged), gamepad/cardinal navigation and focus, DPI scaling and safe zones, widget performance (invalidation, retainer, volatile, bindings), and UI debugging. Use when building or reviewing HUD/menus/tooltips, wiring gamepad or multi-platform input for UI, fixing focus/navigation/layout/scaling issues, or when UI is costing frame time.
+description: Unreal Engine 5.9 UI/UX — UMG and Slate, CommonUI, the 5.8 Unified Input System (Enhanced Input + Common Input merged), gamepad/cardinal navigation and focus, DPI scaling and safe zones, widget performance (invalidation, retainer, volatile, bindings), and UI debugging. Use when building or reviewing HUD/menus/tooltips, wiring gamepad or multi-platform input for UI, fixing focus/navigation/layout/scaling issues, or when UI is costing frame time.
 license: MIT
 metadata:
-  engine: "Unreal Engine 5.8"
+  engine: "Unreal Engine 5.9"
 ---
 
-# UE 5.8 UI & UX
+# UE 5.9 UI & UX
 
 ## Ground truth rule (read first)
 
@@ -83,7 +83,7 @@ Rule for reviews: any `Bind` on a UMG property is a finding unless it's provably
 
 The mistake: wrapping frequently-changing widgets in an Invalidation Box. That's worse than not caching at all.
 
-Relevant cvars (present in 5.8.1 source):
+Relevant cvars (present in 5.8.1 and 5.9.0 source):
 `Slate.EnableGlobalInvalidation`, `Slate.EnableInvalidationPanels`, `Slate.EnableRetainedRendering`, `Slate.AlwaysInvalidate` (diagnostic — forces worst case), `Slate.DynamicInvalidation.Options`, `Slate.DeferRetainedRenderingRenderThread`.
 
 ### 4. Animation cost, cheapest first
@@ -117,6 +117,8 @@ Split complex UI by priority: always-visible (load with the level), frequently-n
 | `Slate.EnableSlateWidgetTracker` | widget lifetime tracking |
 | `Slate.DumpFontCacheStats` | font atlas pressure — a real cause of UI hitches with many distinct glyph sizes |
 | **Input Debugger for Enhanced Input UI** (5.8) | why a UI input binding didn't fire |
+| `CommonUI.Debug.ToggleTreeVisualization`, `CommonUI.Debug.TreeGraph.Open` (5.9) | in-viewport overlay / Tree Graph tab of CommonUI activation and focus — "which activatable owns input right now" |
+| Over MCP (5.9): `SlateInspectorToolset`, `WidgetFinder` + `WidgetExecutor`, `SlateDebugger`, `CommonUIToolset`, `WidgetStaticAnalysisToolset` | agent reads the live Slate tree and screenshots, finds and clicks widgets (refusing when input would not reach them), records focus/navigation events, diagnoses CommonUI focus routing, maps bindings — which ones are on by default: `ue-mcp` → `references/toolsets.md` |
 | `stat slate`, `stat UI` | Slate CPU cost per frame |
 | Unreal Insights, CPU channel | Slate ticks/paints in the timeline |
 
@@ -184,10 +186,10 @@ General, but especially load-bearing for strategy/simulation UIs:
 | Gamepad A clicks an invisible cursor and switches input to mouse | `CommonUI.ShouldVirtualAcceptSimulateMouseButton` (default true) — set false |
 | UHT error on a UFUNCTION parameter | a parameter named `Navigation` shadows `UWidget::Navigation` |
 | Nested WBP instance keeps old values | the parent WBP's template holds them — recompile the parent; CDO edits of the child show only after an editor restart |
-| PIE instance thrown out of the viewport during work | `CompileWidgetBlueprint` of a live WBP while PIE runs — check `IsPIERunning` first |
+| PIE instance thrown out of the viewport during work | `CompileWidgetBlueprint` (5.9: `WidgetBlueprintEditorSubsystem`) of a live WBP while PIE runs — check `IsPIERunning` (5.9: `EditorAppToolset`) first |
 | Unlit widget materials blown out on a dark map | widget emissive is multiplied by scene exposure — run the colour through `EyeAdaptationInverse` |
 | World-space widget smeared over animated meshes | translucent quad without depth before TSR — `TranslucencyPass = MTP_AfterMotionBlur` |
-| Full-screen widget added with `AddWidget` to an Overlay is 0×0 / clicks and drops go straight to the viewport | `UOverlaySlot` defaults to `HAlign_Left` / `VAlign_Top` (OverlaySlot.cpp) — set both to Fill explicitly |
+| Full-screen widget added with `AddWidget` (5.8 `UMGToolSet`; 5.9 `WidgetBlueprintEditorSubsystem.CreateAndAddWidget`) to an Overlay is 0×0 / clicks and drops go straight to the viewport | `UOverlaySlot` defaults to `HAlign_Left` / `VAlign_Top` (OverlaySlot.cpp) — set both to Fill explicitly |
 | A scroll list of cards with live 3D portraits (one `SceneCaptureComponent2D` per card) runs at ~13 fps and the wheel lags | every card is a full scene pass at its refresh rate, cards scrolled out of view included (measured: ~70 ms render thread with five live cards). Hold a capture on its last frame while its card is outside the scroll box's geometry (`GetCachedGeometry().GetLayoutBoundingRect()` intersect) and hold all of them while the list moves (`UScrollBox::OnUserScrolled`, resume ~0.3 s after the last event); capture frames dropped to ~17 ms |
 | Mouse wheel crawls through a list of tall items | `SScrollBox` steps by Slate's global scroll amount (32 px) × `WheelScrollMultiplier` (1) — set the multiplier so a few notches pass one item, and `SetAnimateWheelScrolling(true)` |
 | During a UMG drag-drop the board/world under the pointer is the wrong cell or none; drop lands nowhere | Slate sends `OnDragOver`, not `OnMouseMove`, so `FSceneViewport` keeps a stale mouse: `GetHitResultUnderCursor` / `GetMousePosition` lie. Trace from the event: `USlateBlueprintLibrary::AbsoluteToViewport(Event.GetScreenSpacePosition())` → `GetHitResultAtScreenPosition`, in `NativeOnDragOver` and `NativeOnDrop` |
@@ -199,7 +201,7 @@ General, but especially load-bearing for strategy/simulation UIs:
 | Engine type | Where the source lives |
 |---|---|
 | **Source build** | The `EngineAssociation` GUID in the `.uproject` maps to a path under `HKCU:\SOFTWARE\Epic Games\Unreal Engine\Builds` (Windows) or `~/.config/Epic/UnrealEngine/Install.ini` (Linux). |
-| **Launcher install** | `EngineAssociation` is a version string (`"5.8"`). Path under `HKLM:\SOFTWARE\EpicGames\Unreal Engine\<version>` → `InstalledDirectory`. Public headers only. |
+| **Launcher install** | `EngineAssociation` is a version string (`"5.9"`). Path under `HKLM:\SOFTWARE\EpicGames\Unreal Engine\<version>` → `InstalledDirectory`. Public headers only. |
 
 With only a Launcher install, confirm cvar names at runtime: the console autocompletes them, and `DumpConsoleCommands` writes the full list.
 

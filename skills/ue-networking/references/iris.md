@@ -1,12 +1,12 @@
-# Iris Replication — UE 5.8
+# Iris Replication — UE 5.8 / 5.9
 
-Status in 5.8: **production-ready**, still **opt-in**. 5.8 added protocol-mismatch handling, serialization refinements, cull-distance management, Scene Graph integration, RemoteObjects RPC routing, and **parallel network handlers (on by default)**.
+Status in 5.8: **production-ready**, still **opt-in** — unchanged in 5.9.0, whose `UEngine::WillNetDriverUseIris` chain below is identical to 5.8.4. 5.8 added protocol-mismatch handling, serialization refinements, cull-distance management, Scene Graph integration, RemoteObjects RPC routing, and **parallel network handlers (on by default)**.
 
-All identifiers below were read out of a UE **5.8.1** source tree. Re-grep against your own engine before quoting them — Epic moves these between releases.
+All identifiers below were read out of a UE **5.8.1** source tree and re-checked in 5.9.0. Re-grep against your own engine before quoting them — Epic moves these between releases.
 
 ## Enabling Iris — the actual mechanism
 
-Widely-repeated advice says `bUseIris = true;` in `*.Target.cs`. **That flag does not exist in 5.8's UnrealBuildTool.** `grep -rn "bUseIris" Engine/Source/Programs/UnrealBuildTool/` returns nothing.
+Widely-repeated advice says `bUseIris = true;` in `*.Target.cs`. **That flag does not exist in 5.8's or 5.9's UnrealBuildTool.** `grep -rn "bUseIris" Engine/Source/Programs/UnrealBuildTool/` returns nothing.
 
 The real chain, from `UEngine::WillNetDriverUseIris` in `Runtime/Engine/Private/UnrealEngine.cpp`:
 
@@ -131,4 +131,4 @@ Source roots: `Engine/Source/Runtime/Net/Iris/`, and the engine-side bridge in `
 2. Convert all subobject replication to the registered list. Ship it.
 3. Register custom `NetSerialize` structs. Ship it.
 4. Only then flip `net.Iris.UseIrisReplication=1` behind a cmdline switch and A/B on a real dedicated server with `net.PktLag`/`net.PktLoss` active.
-5. Compare `stat net` and Insights `-NetTrace=1` captures before/after. If bytes/sec and server frame time did not improve materially, revert — the migration has ongoing maintenance cost.
+5. Compare `stat net` and Insights `-NetTrace=1` captures before/after (5.9: the Networking tab's **Network Waste** view shows per-class wasted polls/sends — Iris only). If bytes/sec and server frame time did not improve materially, revert — the migration has ongoing maintenance cost.

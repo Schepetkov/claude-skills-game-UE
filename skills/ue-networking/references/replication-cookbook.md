@@ -1,4 +1,4 @@
-# Replication Cookbook — UE 5.8
+# Replication Cookbook — UE 5.8 / 5.9
 
 Copy-paste patterns. Verify every symbol against your engine's source before shipping advice built on it.
 

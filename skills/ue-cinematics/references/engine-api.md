@@ -1,252 +1,190 @@
-# Engine API reference: Sequencer, Control Rig, CineCamera, runtime playback (UE 5.8.2 source)
+# Engine API reference: Sequencer, Control Rig, CineCamera, runtime playback (UE 5.9.0 source)
 
 All paths are relative to the engine root `Engine/` (see "Finding the engine source" in SKILL.md).
-Everything here was read from source on 2026-10-23. Items marked **UNVERIFIED** were not proven from source.
-Abbreviations: `AAT=Plugins/Experimental/Toolsets/AnimationAssistantToolset/Content/Python/animation_toolset`.
+§1 was rewritten against the 5.9.0 source (2026-12); §2–§6 were read from 5.8.2 source on 2026-10-23 and their
+symbols re-checked in 5.9.0. Items marked **UNVERIFIED** were not proven from source.
+Abbreviations: `AAT=Plugins/Experimental/Toolsets/AnimationAssistantToolset`, `CRL=ControlRigSequencerEditorLibrary`,
+`LSES=LevelSequenceEditorSubsystem`, `LSEBL=LevelSequenceEditorBlueprintLibrary`.
 
 ---
 
-## 1. MCP animation toolsets
+## 1. Sequencer over MCP
 
-### 1.0 Plugins, enabling, AllToolsets
+### 1.0 What 5.9 changed
 
-- `AnimationAssistantToolset` (Experimental, EditorOnly, has C++ module + Python). Depends on plugins
-  `ControlRig`, `ToolsetRegistry`, `LevelSequenceEditor`, `SequencerScripting`.
-  Evidence: `Plugins/Experimental/Toolsets/AnimationAssistantToolset/AnimationAssistantToolset.uplugin`.
-- It registers 8 toolset classes (Python `unreal.ToolsetDefinition` subclasses):
-  `ControlRigTools, SequencerTools, SequencerKeyframingTools, SequencerControlRigTools,
-  SequencerOutlinerTools, SequencerConditionTools, SequencerCustomBindingTools, SequencerImportExportTools`.
-  Evidence: `$AAT/toolsets/__init__.py` (`Registration([...])`), `$AAT/../init_unreal.py` calls `toolsets._registration.register()`.
-- `SequencerAnimMixerToolset` (Experimental, `EnabledByDefault: false`, Python-only, no Modules) depends on
-  `ToolsetRegistry` + `MovieSceneAnimMixer`. Registers `SequencerAnimMixerTools`.
-  Evidence: `Plugins/Experimental/Toolsets/SequencerAnimMixerToolset/SequencerAnimMixerToolset.uplugin`,
-  `.../Content/Python/sequencer_animmixer_toolset/toolsets/mixer.py` docstring: "separate plugin ... because the
-  MovieSceneAnimMixer plugin is not enabled by default".
-- `MovieSceneAnimMixer` ("Sequencer Anim Mixer") is Experimental, `EnabledByDefault: false`.
-  Evidence: `Plugins/Experimental/MovieSceneAnimMixer/MovieSceneAnimMixer.uplugin`.
-- **AllToolsets includes AnimationAssistantToolset but NOT SequencerAnimMixerToolset** (must be enabled by hand,
-  and it drags in MovieSceneAnimMixer).
-  Proof: `grep -n "AnimationAssistantToolset\|SequencerAnimMixer" Plugins/Experimental/Toolsets/AllToolsets/AllToolsets.uplugin`
-  -> only `AnimationAssistantToolset` matches.
-- Tools are static UFunctions with meta `AICallable`; Python exceptions are converted to script errors and the tool
-  returns the type's default value (e.g. `False`, `None`) instead of raising.
-  Evidence: `Plugins/Experimental/ToolsetRegistry/Content/Python/toolset_registry/tool_call_impl.py` (`def tool_call`,
-  `unreal.SystemLibrary.raise_script_error`, `_get_default_value_for_type`).
-- UObject params over the wire are `{"refPath": "<object path name>"}`.
-  Evidence: `.../toolset_registry/tests/test_execute_tool.py:104`. Struct params (e.g. `SequencerBindingProxy`
-  = `FMovieSceneBindingProxy{BindingID: FGuid, Sequence: UMovieSceneSequence*}`, `Source/Runtime/MovieScene/Public/MovieSceneBindingProxy.h:52-56`)
-  are presumably passed as JSON objects with those fields — **UNVERIFIED** exact JSON shape; check with `describe_toolset`.
-- Automation tests are registered as `AI.Toolsets.AnimationToolset.{ControlRig,Sequencer,SequencerKeyframing,
-  SequencerControlRig,SequencerOutliner,SequencerConditions,SequencerCustomBindings,SequencerImportExport}` and
-  `AI.Toolsets.SequencerAnimMixerToolset`. Evidence: both `init_unreal.py` files. Tests need a mannequin mesh
-  (`/Game/Animation/ControlRig/Metahuman/SK_Mannequin_MH`, `/Game/Characters/UEFN_Mannequin/...`, `/MoverExamples/...`)
-  and skip otherwise (`$AAT/tests/_sequencer_test_base.py`).
+- **5.8:** `AnimationAssistantToolset` registered eight Python toolsets (`SequencerTools`, `SequencerKeyframingTools`,
+  `SequencerControlRigTools`, `ControlRigTools`, `SequencerOutlinerTools`, `SequencerImportExportTools`,
+  `SequencerCustomBindingTools`, `SequencerConditionTools`; 339 snake_case tools that wrapped the engine libraries).
+- **5.9:** only `ControlRigTools` (44 Python tools, rig-asset authoring: hierarchy, graphs, nodes, pins, variables)
+  is left in `$AAT/Content/Python/animation_toolset/toolsets/controlrig.py`. The plugin's C++ module registers
+  `SequencerDirectorToolset` (4 tools: `GetOrCreateDirectorBlueprint`, `AddEventKey`, `CreateDynamicBindingResolver`,
+  `CreateConditionEndpoint`; `$AAT/Source/AnimationAssistantToolset/Private/SequencerDirectorToolset.h`). Everything
+  else is the engine's own scripting API: the toolset registry exposes every loaded class whose functions carry
+  `meta=(AICallable)` (`Plugins/Experimental/ToolsetRegistry/Source/ToolsetRegistry/Private/ToolsetRegistry/ManifestBaker.cpp`).
+- Tool name = `Provider.Method` (C++ class name without the `U`), arguments camelCase JSON, bools keep the `b`
+  (`bSpawnable`). UObject references cross MCP as path strings. Python names differ: `CRL` is
+  `unreal.ControlRigSequencerLibrary`, `SequencerToolsFunctionLibrary` is `unreal.SequencerTools`.
+- **Failures raise with a reason** (Epic's skill text: "Failures raise with the reason; read it before retrying").
+  The 5.8 Python tools caught exceptions and returned the type default (`tool_call_impl.py`).
+- Long operations have `...Async` variants (`LSES.OpenLevelSequenceAsync`, `PlayAsync`, `SetPlayheadFrameAsync`,
+  `ForceUpdateAsync`, `WaitForEvaluationAsync`, `SetLockCameraCutToViewportAsync`, `CRL.BakeToControlRigFromReferenceAsync`,
+  `CRL.ExportAnimSequenceFromSequencerAsync`, …). They run after the next editor-world tick; await them before reading
+  a pose or capturing.
+- `SequencerAnimMixerToolset` (Experimental, off, outside AllToolsets) shrank to one Python tool,
+  `add_control_rig_to_layer`; the mixer itself is driven through `MovieSceneAnimMixer*Extensions` (needs the
+  Experimental `MovieSceneAnimMixer` plugin).
+- Automation tests moved to `AIAssistant.Toolsets.AnimationToolset.*` (`$AAT/Content/Python/animation_toolset/tests/`,
+  `test_native_*.py` exercise the native providers — the best usage examples).
 
-Tool listing below was extracted with an AST script over each file (functions decorated `@toolset_registry.tool_call`):
-`python -I extract_tools.py $AAT/toolsets/*.py .../mixer.py`.
+### 1.1 Providers (5.9.0, lines with `AICallable` per header)
 
-### 1.1 SequencerTools (`$AAT/toolsets/sequencer.py`, 140 tools)
-Lifecycle: `create_level_sequence(package_path, asset_name)` (DELETES an existing asset at that path to avoid a modal),
-`get_current_sequence()`, `get_focused_sequence()` (sub-sequence aware), `open_sequence(sequence)`, `close_sequence()`, `refresh_sequence()`.
-Playback: `play`, `pause`, `is_playing`, `set_playhead_frame(frame)`, `get_playhead_frame`, `play_to(frame)`,
-`set_playback_speed(speed)`, `get_playback_speed`, `set_loop_mode(loop)`, `get_loop_mode`, `force_evaluate`.
-Sequence props: `get/set_display_rate(sequence, numerator, denominator=1)`, `get/set_playback_range(sequence, start_frame, end_frame)`,
-`get/set_view_range(seq, start_seconds, end_seconds)`, `get/set_work_range(...seconds)`, `get/set_tick_resolution(seq, num, den=1)`,
-`get/set_evaluation_type(seq, eval_type)`, `get/set_clock_source(seq, clock_source)`, `is_playback_range_locked`, `set_playback_range_locked`,
-marked frames: `add_marked_frame`, `get_marked_frames`, `delete_marked_frame(index)`, `delete_all_marked_frames`, `find_marked_frame_by_label`.
-Bindings: `add_actors(actors)`, `add_actors_by_name(actor_names)`, `add_spawnable_from_instance(sequence, obj)`,
-`add_spawnable_from_class(sequence, actor_class_path)` (e.g. `/Script/CinematicCamera.CineCameraActor`), `create_camera(spawnable=True)`,
-`get_bindings`, `find_binding_by_name`, `get/set_binding_name`, `remove_binding`, `get_bound_objects`, `get_child_possessables`,
-`get_binding_id(sequence, binding)`, `add_actors_to_binding`, `replace_binding_with_actors`, `remove_actors_from_binding`,
-`remove_all_bindings`, `remove_invalid_bindings`, `rebind_component(component_bindings, component_name)`, `fix_actor_references`,
-tags: `find_binding_by_tag`, `find_bindings_by_tag`, `get_all_binding_tags`, `get_binding_tags`, `tag_binding(binding, tag_name)`, `untag_binding`, `remove_binding_tag`.
-Tracks: `add_track_to_binding(binding, track_type: Class)`, `add_track_to_sequence(sequence, track_type)` (master tracks, e.g. camera cut),
-`get_tracks_on_binding`, `get_tracks_on_sequence`, `find_tracks_by_type`, `remove_track`, `remove_track_from_sequence`,
-`get/set_track_display_name`, `set_property_name_and_path(track, display_name, property_path)`, `set_byte_track_enum`.
-Sections: `add_section(track)`, `get_sections`, `remove_section`, `set/get_section_range(section, start_frame, end_frame)`,
-`has_section_start_frame/end_frame`, `set_section_start_bounded/end_bounded`, `set_section_ease_in/out(section, duration)`,
-`get_section_ease_in/out`, `set/get_section_blend_type` ('Absolute'|'Additive'|'Relative'|'Override'),
-`set/get_section_completion_mode`, `get_section_properties`, `set/get_section_pre_roll_frames`, `set/get_section_post_roll_frames`,
-`get_section_to_key(track)`, `set_section_animation(section: MovieSceneSkeletalAnimationSection, anim_sequence_path)`,
-`set_camera_cut_binding(section: MovieSceneCameraCutSection, camera_binding_id: str)`.
-Events: `add_event_trigger_section(track)`, `add_event_repeater_section(track)`.
-Selection/UI: `get_selected_tracks/sections/bindings/folders`, `select_tracks/sections/bindings/folders`, `empty_selection`,
-`get/set_selection_range`, `set_camera_lock(lock)`, `is_camera_cut_locked`, track filters (`get_track_filter_names`,
-`is_track_filter_active`, `set_track_filter_active`), lock (`is_sequence_locked`, `set_sequence_locked`, `get_sequence_lock_state`).
-Folders: `add_root_folder`, `get_root_folders`, `remove_root_folder`, `add_track_to_folder`, `add_binding_to_folder`, `get_folder_contents`.
-Sub-sequences: `focus_sub_sequence(sub_section)`, `focus_parent_sequence`, `get_sub_sequence_hierarchy`.
-Clipboard: `copy/paste_bindings`, `copy/paste_tracks`, `copy/paste_sections`, `copy/paste_folders` (paste takes a token from copy).
-Bake: `bake_transform(bindings)` -> `LevelSequenceEditorSubsystem.bake_transform_with_settings(bindings, BakingAnimationKeySettings())`.
+| Provider | ≈ tools | What |
+|---|---|---|
+| `ControlRigSequencerEditorLibrary` (`Plugins/Animation/ControlRig/Source/ControlRigEditor/Public/`) | 238 | CR tracks, control values, keys, spaces, constraints, anim layers, bake/load, FBX, motion-trail-adjacent world transforms |
+| `LevelSequenceEditorSubsystem` (`Plugins/MovieScene/LevelSequenceEditor/Source/LevelSequenceEditor/Public/`) | 145 | open/close/play/scrub (async), bindings (`AddActors`, `AddSpawnableFromClass/Instance`, `GetBoundObjectsForBinding`), `CreateCameraBinding`, clipboard, outliner, thumbnails |
+| `MovieSceneSectionExtensions` (`Plugins/MovieScene/SequencerScripting/Source/SequencerScripting/Public/ExtensionLibraries/`) | 65 | ranges (`SetRange`, `SplitSection`, `TrimSection`, rows), channels (`GetNumericChannels`, `AddFloatKey`/`AddDoubleKey`, `GetChannelKeys`), `SetSkeletalAnimation`, `SetCameraCutBinding` |
+| `MovieSceneSequenceExtensions` (same folder) | 50 | display rate, playback range, bindings, root tracks, folders, marked frames, section groups |
+| `LevelSequenceEditorBlueprintLibrary` (LevelSequenceEditor) | 36 | `CreateLevelSequence`, `OpenLevelSequence`, focused-sequence state, selection, playback speed/loop |
+| `MovieSceneTrackExtensions`, `…FolderExtensions`, `…BindingExtensions`, `…ConditionExtensions`, `…PropertyTrackExtensions`, `…SectionEasingExtensions`, `…TimeWarpExtensions`, `…BindingTagExtensions`, … | 16, 15, 9, 9, 4, 4, 6, 5, … | track/section structure, property paths, easing, conditions, tags |
+| `SequencerToolsFunctionLibrary` (`SequencerScriptingEditor/Public/SequencerTools.h`) | 11 | FBX import/export, `ExportAnimSequence`, anim-sequence links |
+| `MovieSceneAnimMixer*Extensions` (Experimental `MovieSceneAnimMixer`) | ~50 | mixer layers, transitions, decorations, root motion, bake |
+| `SequencerDirectorToolset`, `ControlRigTools` (`AAT`) | 4, 44 | Director Blueprint events/resolvers; rig-asset authoring |
 
-### 1.2 SequencerKeyframingTools (`$AAT/toolsets/keyframing.py`, 22 tools)
-`get_channel_names(section)`, `add_key_float(section, channel_name, frame, value, interpolation="")`
-('' = SmartAuto; 'auto','user','linear','constant','break'; 'cubic' is an alias for AUTO), `add_key_bool`, `add_key_integer`,
-`add_key_string`, `get_keys(section, channel_name)` (JSON), `get_keys_by_index`, `remove_key_at_frame`, `set/get_default_value`,
-`get_selected_channels`, `select_channels`, `open/close_curve_editor`, `is_curve_editor_open`, `get_selected_key_channels`,
-`get_curve_editor_selected_keys`, `curve_editor_select_keys`, `curve_editor_empty_selection`, `show_curve`, `is_curve_shown`,
-`bake_channel_keys(section, channel_name, start_frame, end_frame)`. Channel names look like `'Location.X'` (docstring).
+Recount on your engine: `rg -c AICallable --glob '*.h' Plugins/MovieScene Plugins/Animation/ControlRig`.
 
-### 1.3 ControlRigTools (`$AAT/toolsets/controlrig.py`, 44 tools) — authoring Control Rig ASSETS (graph, hierarchy)
-`create(path)`, `import_bones_from_asset(control_rig, skeletal_mesh)`, hierarchy: `get_elements`, `get_all_bones/nulls/controls`,
-`add_element`, `add_bone`, `add_null`, `add_control(control_rig, name, parent=None, settings=None)`,
-`get/set_global_transform`, `get/set_local_transform`, `get_parent`, `get_children`;
-graphs: `get_graph`, `list_graphs`, `add_graph`, `get_forward_solve_graph`, `get_backward_solve_graph`, `get_interaction_graph`,
-`get_event_graph`, `add_event_graph`, `add_backward_solve_graph`, `add_interaction_graph`;
-nodes/pins: `create_node(control_rig, graph, node_type, position=None, node_name)`, `list_nodes`, `delete_node`,
-`get/set_node_position`, `add_event_node`, `add_variable_node`, `list_pins`, `get/set_pin_value`, `connect_pins`,
-`disconnect_pins`, `get_connected_pins`; variables: `add_variable`, `list_variables`, `get_variable`, `change_variable_type`, `remove_variable`.
+### 1.2 Epic's agent skills
 
-### 1.4 SequencerControlRigTools (`$AAT/toolsets/controlrig_sequencer.py`, 72 tools) — Control Rig inside Sequencer
-Value get/set (all take `sequence, control_rig_asset_path, control_name, frame`, setters have `set_key=True`):
-`get/set_float`, `get/set_bool`, `get/set_int`, `get/set_vector2d(x,y)`, `get/set_position(x,y,z)`, `get/set_rotator(pitch,yaw,roll)`,
-`get/set_scale`, `get/set_euler_transform(9 floats)`, `get/set_transform(loc+rot)`, `get/set_world_transform(loc+rot)`,
-`get_actor_transform_at_frame(sequence, actor_name, frame)`.
-Keying: `key_controls(section, control_names)` (at CURRENT Sequencer time), `key_controls_at_frames(section, control_names, frames)`.
-Baking: `bake_to_control_rig(sequence, binding, control_rig_asset_path, reduce_keys=False, tolerance=0.001, reset_controls=True)`,
-`load_anim_into_rig(cr_section, anim_sequence_path, start_frame=0, reset_controls=True, key_reduce=False, tolerance=0.001)`,
-`collapse_anim_layers(sequence, control_rig_asset_path, reduce_keys, tolerance)`.
-Masking: `get/set_controls_mask`, `show_all_controls`, `hide_all_controls`.
-Layering/priority: `is_layered_control_rig`, `set_layered_mode(sequence, path, is_layered)`, `get/set_priority_order`, `is_fk_control_rig`.
-Spaces: `set_space(seq, path, control, space_type, frame, space_target)`, `move_space`, `delete_space`, `bake_space`.
-Tools: `tween_control_rig`, `blend_values_on_selected(sequence, operation, blend_value)`, `snap_control_rig(...)`,
-`select_mirrored_controls`, `mirror_selected_controls`, `zero_transforms(selection_only, include_channels)`.
-Anim layers (editor Anim Layers panel): `get_anim_layers`, `add_layer_from_selection`, `delete_anim_layer(index)`,
-`duplicate_anim_layer`, `reorder_anim_layers`, `merge_anim_layers(indices)`.
-Selection: `get_selected_controls`, `select_control`, `clear_selection`, `frame_selection`.
-FBX: `export_fbx_from_rig(sequence, path, export_file_path, ascii)`, `import_fbx_to_rig(sequence, path, import_file_path, selected_controls)`.
-Track: `find_or_create_track(sequence, binding, control_rig_asset_path, is_layered=False)` -> JSON `{track, control_rig}`,
-`get_control_rigs(sequence)`, `get_controls_info(sequence, path)` (JSON list of `{name, type...}`).
-Animation-mode UI: `get/set_anim_mode_gizmo_scale`, `..._hierarchy`, `..._nulls`, `..._hide_manips`, `..._only_rig_sel`, `..._local_spaces`.
+`$AAT/Content/Python/animation_toolset/skills/*.py`, registered with `@agent_skill` from `init_unreal.py`, served by
+`AgentSkillToolset.ListSkills` / `GetSkills`: `sequencer_core` (start here: lifecycle, time, tracks, property
+discovery, verification), `sequencer_bindings`, `sequencer_keyframing`, `sequencer_camera`, `sequencer_control_rig`,
+`sequencer_gameplay`, `sequencer_import_export`, `director`, `sequencer_anim_tools` (motion trails, Time Posing).
+Points from them that this skill relies on:
+- `CreateCameraBinding` adds a camera-cut section but does not extend it to the playback range; its auto-added
+  transform section holds zeroed defaults that **override any spawn pose** — key the transform track to place a camera.
+- `SetCameraCutBinding(section, cameraBinding, rootSequence)` takes the binding **proxy**, not a GUID; pass
+  `rootSequence` in nested sequences. Verify with `ObjectToolset.GetProperties(section, ["cameraBindingId"])`.
+- A Camera Cut track blends only with "Can Blend", off by default and **not settable from script**.
+- `SetPropertyNameAndPath(track, name, path)` is required or keys land on nothing; struct fields use dot paths
+  (`FocusSettings.ManualFocusDistance`), `CurrentAperture` / `CurrentFocalLength` are direct properties.
+- Stacked takes in one range need `SetSectionRowIndex`, or the later one shadows the earlier.
+- `CRL.MakeControlRigReference(path)` identifies a rig (class `/Script/ControlRig.FKControlRig` or an asset path);
+  there is no name-substring matching any more. Layered tracks need a Backwards Solve; FK Control Rig has one.
 
-### 1.5 SequencerOutlinerTools (`outliner.py`, 18 tools)
-`get_outliner_tree`, `get_outliner_children(node, type_filter=None)`, `get/set_outliner_selection`, `get_node_label`,
-`set_node_expanded`/`is_node_expanded`, `set_node_muted`/`get_muted_nodes`, `set_node_solo`/`get_soloed_nodes`,
-`set_node_deactivated`/`get_deactivated_nodes`, `set_node_locked`/`get_locked_nodes`, `set_node_pinned`/`get_pinned_nodes`,
-`get_sections_for_nodes`. Nodes are `SequencerViewModelScriptingStruct`.
+### 1.3 5.8 tool → 5.9 tool
 
-### 1.6 SequencerImportExportTools (`import_export.py`, 6 tools)
-`export_fbx(world, sequence, bindings, fbx_file_path, override_options=None)`, `import_fbx(world, sequence, bindings, import_settings, fbx_file_path)`,
-`export_anim_sequence(world, sequence, anim_sequence, binding, create_link=False)` -> `unreal.SequencerTools.export_anim_sequence(world, seq, anim, unreal.AnimSeqExportOption(), binding, create_link)`
-(default export options, no way to pass custom ones via the tool), `link_anim_sequence`, `get_linked_anim_sequences(sequence)`, `get_linked_level_sequence(anim_sequence)`.
+| 5.8 (Python toolset) | 5.9 (native) |
+|---|---|
+| `SequencerTools.create_level_sequence` | `LSEBL.CreateLevelSequence(packagePath, assetName)` |
+| `SequencerTools.open_sequence` / `close_sequence` / `refresh_sequence` | `LSES.OpenLevelSequenceAsync` / `CloseLevelSequenceAsync` / `RefreshCurrentLevelSequenceAsync` |
+| `set_playhead_frame`, `play`, `force_evaluate` | `LSES.SetPlayheadFrameAsync`, `PlayAsync`, `ForceUpdateAsync` (+ `WaitForEvaluationAsync`) |
+| `set_playback_range`, `set_display_rate` | `MovieSceneSequenceExtensions.SetPlaybackRange`, `SetDisplayRate` |
+| `add_actors`, `add_spawnable_from_class/instance`, `get_bound_objects` | `LSES.AddActors`, `AddSpawnableFromClass/Instance`, `GetBoundObjectsForBinding` |
+| `create_camera(spawnable)` | `LSES.CreateCameraBinding(bSpawnable)` |
+| `set_camera_lock` | `LSES.SetLockCameraCutToViewportAsync` |
+| `add_track_to_binding` / `add_track_to_sequence` / `add_section` | `MovieSceneBindingExtensions.AddTrack` / `MovieSceneSequenceExtensions.AddTrack` / `MovieSceneTrackExtensions.AddSection` |
+| `set_section_range`, `set_section_animation` | `MovieSceneSectionExtensions.SetRange`, `SetSkeletalAnimation` |
+| `set_camera_cut_binding(section, guid_str)` | `MovieSceneSectionExtensions.SetCameraCutBinding(section, bindingProxy, rootSequence)` |
+| `set_property_name_and_path` | `MovieScenePropertyTrackExtensions.SetPropertyNameAndPath` |
+| `SequencerKeyframingTools.get_channel_names` / `add_key_float` | `MovieSceneSectionExtensions.GetNumericChannels` / `AddFloatKey(channelDescriptor, frame, value, …)` |
+| `SequencerControlRigTools.find_or_create_track` | `CRL.FindOrCreateControlRigTrackFromReference(world, seq, ref, binding, bIsLayeredControlRig)` |
+| `bake_to_control_rig` | `CRL.BakeToControlRigFromReference(world, seq, ref, exportOptions, bReduceKeys, tolerance, binding, bResetControls)` |
+| `set_rotator` / `get_controls_info` | `CRL.SetLocalControlRigRotator` / `CRL.GetControlRigControls` |
+| `SequencerImportExportTools.export_anim_sequence` | `SequencerToolsFunctionLibrary.ExportAnimSequence(world, seq, anim, exportOptions, binding, bCreateLink)` |
+| `convert_to_spawnable`, conditions, outliner tools | `LSES` binding/outliner methods, `MovieSceneConditionExtensions` |
+| `CaptureViewport` (EditorToolset) | `SceneCaptureToolset.CaptureEditorViewport` |
 
-### 1.7 SequencerCustomBindingTools (`custom_bindings.py`, 8 tools)
-`convert_to_spawnable(binding)` (returns list), `convert_to_possessable`, `convert_to_custom_binding(binding, binding_type_class)`,
-`get_custom_binding_type`, `get_custom_binding_objects`, `get_custom_bindings_of_type`, `change_actor_template_class(binding, actor_class)`,
-`save_default_spawnable_state(binding)`.
+Check a name before calling: `describe_tools` over MCP, or grep the header.
 
-### 1.8 SequencerConditionTools (`conditions.py`, 9 tools)
-`get/set/clear_section_condition(section[, condition_class])`, `get/set/clear_track_condition`, `get/set/clear_track_row_condition(track, row_index[, cls])`.
+### 1.4 Gotchas visible in code (5.8-era findings, still true in 5.9 unless marked)
 
-### 1.9 SequencerAnimMixerTools (`.../sequencer_animmixer_toolset/toolsets/mixer.py`, 20 tools)
-`get_mixer_layers(track: MovieSceneAnimationMixerTrack)`, `get_mixer_layer_count`, `add_mixer_layer`, `insert_mixer_layer(track, index)`,
-`add_animation_to_mixer(track, layer_index, start_frame, anim_sequence)`, `add_child_track_to_layer(track, binding, track_class, layer_index)`
-(e.g. Control Rig on a mixer layer), `get/set_layer_name`, `get_layer_sections`, `get_layer_index`, `is_layer_empty`,
-transitions: `get_transitions_for_section`, `get_transition_between`, `get_transition_info`, `change_transition_type`, `get_transition_name`,
-decorations: `get_compatible_decorations`, `get_decorations`, `find_decoration`, `add_decoration`, `remove_decoration`.
-The mixer track is added with `SequencerTools.add_track_to_binding(binding, unreal.MovieSceneAnimationMixerTrack.static_class())`
-(`.../tests/test_mixer_toolset.py:60`).
-
-### 1.10 Gotchas visible in code
-- **Frames are DISPLAY-RATE frames everywhere** in these tools, not tick-resolution ticks:
-  `set_playhead_frame` -> `LevelSequenceEditorBlueprintLibrary.set_global_position(params)` whose `TimeUnit` defaults to `DisplayRate`
-  (`Plugins/MovieScene/LevelSequenceEditor/Source/LevelSequenceEditor/Public/LevelSequenceEditorBlueprintLibrary.h:108`);
-  `set_section_range` -> `MovieSceneSectionExtensions::SetRange`, which converts from display rate to tick resolution
-  (`Plugins/MovieScene/SequencerScripting/Source/SequencerScripting/Private/ExtensionLibraries/MovieSceneSectionExtensions.cpp:271-290`);
-  channel `add_key` defaults `EMovieSceneTimeUnit::DisplayRate` (`.../Private/KeysAndChannels/MovieSceneScriptingFloat.h:376`);
-  all `ControlRigSequencerLibrary` get/set default `TimeUnit = DisplayRate` (`ControlRigSequencerEditorLibrary.h:610-640`).
-  `set_tick_resolution` migrates frame times (`MovieSceneSequenceExtensions.h:118-125`) — avoid changing it.
-- **Most tools need a sequence OPEN in Sequencer**: playback/selection/camera/layer tools go through
-  `LevelSequenceEditorBlueprintLibrary`/`LevelSequenceEditorSubsystem`, which act on the open (focused) sequence
-  (`create_camera` uses `Sequencer->GetFocusedMovieSceneSequence()`, `Source/Editor/Sequencer/Private/SequencerUtilities.cpp:1063`).
-  Tests always call `open_level_sequence(seq)` right after creating (`$AAT/tests/_sequencer_test_base.py`).
-- `create_camera(spawnable)`: spawns a CineCameraActor at the **current viewport camera** pose, converts the binding to a custom
-  binding (`UMovieSceneSpawnableActorBinding` if spawnable, else **`UMovieSceneReplaceableActorBinding`** — not a plain possessable),
-  then **locks the viewport to the camera** and **creates a Camera Cut track/section only if none exists yet and there is no
-  Cinematic Shot track** (`SequencerUtilities.cpp:1063-1157`, `NewCameraAdded` at :959-973,
-  `Source/Editor/MovieSceneTools/Private/MovieSceneToolHelpers.cpp:1424-1454`). Second and later cameras need manual camera-cut sections.
+- **Frames are DISPLAY-RATE frames**, not tick-resolution ticks: `SetPlayheadFrame` → `LSEBL.SetGlobalPosition`, whose
+  `TimeUnit` defaults to `DisplayRate` (`LevelSequenceEditorBlueprintLibrary.h`); `MovieSceneSectionExtensions::SetRange`
+  converts from display rate to tick resolution; channel `AddKey` defaults `EMovieSceneTimeUnit::DisplayRate`; all `CRL`
+  get/set default `TimeUnit = DisplayRate`. Changing the tick resolution migrates frame times — avoid it.
+- **Most tools need the sequence OPEN in Sequencer** (playback/selection/camera/layer tools act on the focused
+  sequence; `CreateCamera` uses `Sequencer->GetFocusedMovieSceneSequence()`, `Source/Editor/Sequencer/Private/SequencerUtilities.cpp`).
+  `CRL.GetLocal*` raise unless the sequence is focused (Epic's control-rig skill).
+- `CreateCameraBinding(bSpawnable)` → `FSequencerUtilities::CreateCamera`: spawns a CineCameraActor at the **current
+  viewport camera** pose, **pilots the viewport** to it, creates a Camera Cut track/section only if none exists and
+  there is no Cinematic Shot track (`SequencerUtilities.cpp`, `LevelSequenceEditorSubsystem.cpp`). 5.9
+  `bSpawnable=false` binds a plain possessable (5.8 `create_camera` made a Replaceable binding).
 - Viewport pilot lock left on a destroyed spawnable can assert in `UTypedElementRegistry`; tests eject it
-  (`LevelEditorSubsystem.eject_pilot_level_actor()` + `set_lock_camera_cut_to_viewport(False)`) before closing (`_sequencer_test_base.py: _release_viewport_actor_lock`).
-- `add_actors` auto-creates a 3D transform track; adding a second transform track to the same binding cannot be keyed
-  (`_sequencer_test_base.py:_make_transform_section` comment). Reuse via `find_tracks_by_type`.
-- `set_camera_cut_binding` takes a **GUID string** and builds `MovieSceneObjectBindingID` with only `Guid` set (sequence-local).
-  Use `str(binding.binding_id)` (proxy field `BindingID`). Native alternative: `section.set_camera_binding_id(sequence.get_binding_id(binding))`
-  (`Source/Runtime/MovieSceneTracks/Public/Sections/MovieSceneCameraCutSection.h:47-52`, `MovieSceneSequenceExtensions.h:457`).
-  Exact str format accepted by `unreal.Guid(str)` — **UNVERIFIED** (likely 32-hex from `Guid.to_string()`).
-- `add_spawnable_from_instance` tool calls the **deprecated (5.5)** `sequence.add_spawnable_from_instance`; prefer
-  `LevelSequenceEditorSubsystem.add_spawnable_from_instance` (`MovieSceneSequenceExtensions.h:421-434`).
-  `add_spawnable_from_class` already uses the subsystem.
-- `find_or_create_track` / `bake_to_control_rig` require a **Control Rig ASSET path** (`unreal.load_asset(path).get_control_rig_class()`),
-  so the native **FK Control Rig cannot be added through these tools**. Call the library directly:
-  `unreal.ControlRigSequencerLibrary.find_or_create_control_rig_track(world, seq, unreal.FKControlRig, binding, is_layered_control_rig=True)`.
-  The value tools find the rig by **substring match on the rig class path** (`_find_rig`), so `control_rig_asset_path="FKControlRig"`
-  matches `/Script/ControlRig.FKControlRig` for the get/set/key tools.
-- `bake_to_control_rig` (library `BakeToControlRig`) **removes every existing Control Rig track on that binding** and **disables the
-  Skeletal Animation track** (`Plugins/Animation/ControlRig/Source/ControlRigEditor/Private/ControlRigSequencerEditorLibrary.cpp:1445-1449, 1526-1532`).
+  (`LevelEditorSubsystem.eject_pilot_level_actor()` + unlock the camera cut) before closing.
+- `AddActors` auto-creates a 3D transform track; a second transform track on the same binding cannot be keyed.
+  Reuse via `FindTracksByType`.
+- `BakeToControlRig[FromReference]` **removes every existing Control Rig track on that binding** and **disables the
+  Skeletal Animation track** (`Plugins/Animation/ControlRig/Source/ControlRigEditor/Private/ControlRigSequencerEditorLibrary.cpp`).
   It is "replace the anim with editable keys", not an additive layer.
-- A **layered (additive) Control Rig** requires the rig to have a Backwards Solve (InverseExecution) event, **except FK Control Rig**,
-  which is switched to `EControlRigFKRigExecuteMode::Additive` (`ControlRigSequencerEditorLibrary.cpp:235-263`).
-- `key_controls` keys at the current playhead; use `key_controls_at_frames` for explicit frames.
-- After `find_or_create_track`, tests set the CR section range and force construction:
-  `rigs[0].track.get_section_to_key().set_range(0,120)`, `control_rig.request_construction()`, `LevelSequenceEditorBlueprintLibrary.force_update()`
-  (`$AAT/tests/test_sequencer_control_rig.py:95-110`).
-- Anim-layer tools log `No Anim Layers on Level Sequence` when none exist; space tools log `Can not find Space Channel` on rigs without
-  space channels (tests mark these as expected errors).
+- A **layered (additive) Control Rig** requires a Backwards Solve event, **except FK Control Rig**, which is switched
+  to `EControlRigFKRigExecuteMode::Additive` (`ControlRigSequencerEditorLibrary.cpp`).
+- `CRL.FindOrCreateControlRigTrack` / `BakeToControlRig` (class argument) are `UE_DEPRECATED` in 5.9 in favour of the
+  `...FromReference` versions taking `FControlRigAssetStrongReference` (`ControlRigSequencerEditorLibrary.h`); the
+  `FromReference` functions do not exist in 5.8.4.
+- `CRL.KeyControls(section, controlNames)` keys at the playhead; use `KeyControlsAtFrames` for explicit frames.
+- After creating a CR track, set the CR section range and force an evaluation before reading values
+  (5.8 tests: `get_section_to_key().set_range(0,120)`, `request_construction()`, `force_update()`; 5.9: `ForceUpdateAsync`
+  / `WaitForEvaluationAsync`).
+- Anim-layer tools log `No Anim Layers on Level Sequence` when none exist; space tools log `Can not find Space Channel`
+  on rigs without space channels (tests mark these as expected errors).
 
-### 1.11 Recipe A — skeletal anim + FK additive Control Rig layer + bake to new AnimSequence
-Assembled from `_sequencer_test_base.py`, `test_sequencer_control_rig.py`, `test_sequencer_import_export.py`, `test_sequencer_toolset.py:592-606`.
-Mixed tool/Python; every step is either a listed tool or the library call it wraps.
-```python
-seq = SequencerTools.create_level_sequence('/Game/Cine', 'LS_Test')            # tool
-unreal.LevelSequenceEditorBlueprintLibrary.open_level_sequence(seq)              # = open_sequence tool
-SequencerTools.set_playback_range(seq, 0, 120)                                    # display-rate frames
-actor = unreal.EditorLevelLibrary.spawn_actor_from_class(unreal.SkeletalMeshActor, unreal.Vector(0,0,0), unreal.Rotator(0,0,0))
-actor.get_editor_property('skeletal_mesh_component').set_skeletal_mesh_asset(mesh)
-binding = unreal.get_editor_subsystem(unreal.LevelSequenceEditorSubsystem).add_actors([actor])[0]   # = add_actors tool
-# (spawnable instead: SequencerCustomBindingTools.convert_to_spawnable(binding)[0])
-trk = SequencerTools.add_track_to_binding(binding, unreal.MovieSceneSkeletalAnimationTrack.static_class())
-sec = SequencerTools.add_section(trk); SequencerTools.set_section_range(sec, 0, 120)
-SequencerTools.set_section_animation(sec, '/Game/Anims/A_Idle')                  # sets section.params.animation
-world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
-cr_trk = unreal.ControlRigSequencerLibrary.find_or_create_control_rig_track(
-    world, seq, unreal.FKControlRig, binding, is_layered_control_rig=True)       # FK rig, Additive apply mode
-cr_trk.get_section_to_key().set_range(0, 120)
-rig = [p.control_rig for p in unreal.ControlRigSequencerLibrary.get_control_rigs(seq) if p.track == cr_trk][0]
-# FK control names: get_controls_info(seq, 'FKControlRig')  (FK rig controls are named after bones; exact suffix UNVERIFIED)
-SequencerControlRigTools.set_rotator(seq, 'FKControlRig', '<control>', 30, pitch=0, yaw=0, roll=20)  # keyed (set_key=True)
-anim = unreal.AssetToolsHelpers.get_asset_tools().create_asset('A_Idle_Edited', '/Game/Anims', unreal.AnimSequence,
-        (lambda f: (f.set_editor_property('target_skeleton', mesh.skeleton), f)[1])(unreal.AnimSequenceFactory()))
-SequencerImportExportTools.export_anim_sequence(world, seq, anim, binding, create_link=False)  # bakes evaluated pose
+### 1.5 5.8 Python surface (for 5.8 editors)
+
+On 5.8 call the same libraries from Python (`unreal.ControlRigSequencerLibrary`, `unreal.LevelSequenceEditorSubsystem`,
+`unreal.MovieSceneSectionExtensions`, snake_case) or the 5.8 toolsets above. The 5.8 FK layer:
+`unreal.ControlRigSequencerLibrary.find_or_create_control_rig_track(world, seq, unreal.FKControlRig, binding,
+is_layered_control_rig=True)`; the 5.8 value tools find the rig by substring of its class path
+(`control_rig_asset_path="FKControlRig"`). 5.8 `set_camera_cut_binding` takes a GUID string and fails in 5.8.2
+(`unreal.Guid(str)` takes no arguments) — use `section.set_camera_binding_id(seq.get_binding_id(binding))` or set
+`CameraBindingID` through `ObjectTools.set_properties(section, {"CameraBindingID": {"guid": "<binding guid>",
+"sequenceId": 0, "resolveParentIndex": -1}})` and read it back. 5.8 `add_spawnable_from_instance` called the deprecated (5.5)
+sequence method — prefer `LevelSequenceEditorSubsystem.add_spawnable_from_instance`.
+
+### 1.6 Recipe A — skeletal anim + FK additive Control Rig layer + bake to new AnimSequence (5.9 tool calls)
+
+Assembled from Epic's `sequencer_core` / `sequencer_control_rig` / `sequencer_import_export` skills and the
+`test_native_*` tests. Arguments abbreviated; check each schema with `describe_tools`.
+```text
+LevelSequenceEditorBlueprintLibrary.CreateLevelSequence {"packagePath": "/Game/Cine", "assetName": "LS_Test"}
+LevelSequenceEditorSubsystem.OpenLevelSequenceAsync {"sequence": "/Game/Cine/LS_Test.LS_Test"}        # await
+MovieSceneSequenceExtensions.SetPlaybackRange {"sequence": …, "startFrame": 0, "endFrame": 120}       # display frames
+LevelToolset.AddToSceneFromAsset (skeletal mesh, bSnapToGround) → LevelSequenceEditorSubsystem.AddActors {"actors": [ … ]}
+MovieSceneBindingExtensions.AddTrack {"inBinding": …, "trackType": "/Script/MovieSceneTracks.MovieSceneSkeletalAnimationTrack"}
+MovieSceneTrackExtensions.AddSection → MovieSceneSectionExtensions.SetRange (0, 120)
+MovieSceneSectionExtensions.SetSkeletalAnimation {"section": …, "animationAssetPath": "/Game/Anims/A_Idle"}
+ControlRigSequencerEditorLibrary.MakeControlRigReference {"assetOrClassPath": "/Script/ControlRig.FKControlRig"}
+ControlRigSequencerEditorLibrary.FindOrCreateControlRigTrackFromReference {…, "inRef": <ref>, "inBinding": …, "bIsLayeredControlRig": true}
+ControlRigSequencerEditorLibrary.FindControlRigTracks → controlRig; GetControlRigControls → names
+ControlRigSequencerEditorLibrary.SetLocalControlRigRotator {…, "controlName": <from GetControlRigControls>, "frame": 30, "value": {…}, "bSetKey": true}
+(create an empty AnimSequence on the mesh's skeleton — AssetToolset / Python AnimSequenceFactory)
+SequencerToolsFunctionLibrary.ExportAnimSequence {world, sequence, animSequence, exportOptions (null = defaults), binding, bCreateLink: false}
 ```
-Export options when calling the library directly: `UAnimSeqExportOption` fields incl. `bExportTransforms, bExportMorphTargets,
-bExportAttributeCurves, bRecordInWorldSpace, bEvaluateAllSkeletalMeshComponents, Interpolation, CurveInterpolation, WarmUpFrames,
-DelayBeforeStart, bUseCustomTimeRange, CustomStartFrame, CustomEndFrame, CustomDisplayRate, bUseCustomFrameRate, CustomFrameRate`
-(`Source/Editor/UnrealEd/Classes/Exporters/AnimSeqExportOption.h`). Export uses the sequence display range and display rate unless overridden.
-`SequencerTools.export_anim_sequence` spins up its own `ULevelSequencePlayer` (works without open Sequencer; use
-`ControlRigSequencerLibrary.export_anim_sequence_from_sequencer(anim, opts, binding, create_link)` when the binding is a spawnable that
-only exists in the open Sequencer) (`SequencerScriptingEditor/Public/SequencerTools.h:176-190`, `SequencerTools.cpp:388-440`,
-`ControlRigSequencerEditorLibrary.h:166-178`).
+FK control naming is **UNVERIFIED** — read `GetControlRigControls` instead of guessing. Export options
+(`UAnimSeqExportOption`): `bExportTransforms, bExportMorphTargets, bExportAttributeCurves, bRecordInWorldSpace,
+bEvaluateAllSkeletalMeshComponents, Interpolation, CurveInterpolation, WarmUpFrames, DelayBeforeStart,
+bUseCustomTimeRange, CustomStartFrame, CustomEndFrame, CustomDisplayRate, bUseCustomFrameRate, CustomFrameRate`
+(`Source/Editor/UnrealEd/Classes/Exporters/AnimSeqExportOption.h`). Export uses the sequence display range and rate
+unless overridden. `ExportAnimSequence` spins up its own `ULevelSequencePlayer` (works without an open Sequencer); use
+`CRL.ExportAnimSequenceFromSequencer(anim, opts, binding, bCreateLink)` when the binding is a spawnable that only exists
+in the open Sequencer (`SequencerScriptingEditor/Public/SequencerTools.h`, `ControlRigSequencerEditorLibrary.h`).
 
-### 1.12 Recipe B — CineCamera, camera cut, lens/focus/transform keys
-```python
-cam_binding = SequencerTools.create_camera(spawnable=True)      # camera at viewport pose; auto camera-cut if first camera
-# or: SequencerTools.add_spawnable_from_class(seq, '/Script/CinematicCamera.CineCameraActor')
-#     cut = SequencerTools.add_track_to_sequence(seq, unreal.MovieSceneCameraCutTrack.static_class())
-#     cs  = SequencerTools.add_section(cut); SequencerTools.set_section_range(cs, 0, 120)
-#     cs.set_camera_binding_id(seq.get_binding_id(cam_binding))
-comp = SequencerTools.get_child_possessables(cam_binding)        # CameraComponent binding (or seq.add_possessable(cam.get_cine_camera_component()))
-fl = SequencerTools.add_track_to_binding(comp[0], unreal.MovieSceneFloatTrack.static_class())
-SequencerTools.set_property_name_and_path(fl, 'CurrentFocalLength', 'CurrentFocalLength')
-s = SequencerTools.add_section(fl); SequencerTools.set_section_range(s, 0, 120)
-ch = SequencerKeyframingTools.get_channel_names(s)[0]
-SequencerKeyframingTools.add_key_float(s, ch, 0, 35.0); SequencerKeyframingTools.add_key_float(s, ch, 60, 85.0)
-# focus: property path 'FocusSettings.ManualFocusDistance' (cm); aperture: 'CurrentAperture'
-tr = SequencerTools.find_tracks_by_type(cam_binding, unreal.MovieScene3DTransformTrack.static_class())  # add if missing
-# keys on channels named like 'Location.X', 'Rotation.Z' ...
+### 1.7 Recipe B — CineCamera, camera cut, lens/focus/transform keys (5.9 tool calls)
+```text
+LevelSequenceEditorSubsystem.CreateCameraBinding {"bSpawnable": true}       # cut track added if absent; viewport piloted
+MovieSceneBindingExtensions.FindTracksByType (MovieScene3DTransformTrack) → GetSections → SetRange over the shot
+MovieSceneSectionExtensions.GetNumericChannels → AddDoubleKey per Location.X/Y/Z, Rotation.X/Y/Z  # hold keys = static pose
+# later shots: one camera each, then a cut section per shot:
+MovieSceneSequenceExtensions.FindTracksByType (MovieSceneCameraCutTrack) → MovieSceneTrackExtensions.AddSection → SetRange
+MovieSceneSectionExtensions.SetCameraCutBinding {"section": …, "cameraBinding": <proxy>, "rootSequence": null}
+ObjectToolset.GetProperties {section, ["cameraBindingId"]}                   # verify
+# lens/focus: the spawnable camera already owns keyed tracks for these on its component binding — edit those
+MovieScenePropertyTrackExtensions.SetPropertyNameAndPath (only for new tracks): CurrentFocalLength, CurrentAperture,
+  FocusSettings.ManualFocusDistance (cm)
+LevelSequenceEditorSubsystem.SetLockCameraCutToViewportAsync {"bLock": true} → SetPlayheadFrameAsync → SceneCaptureToolset.CaptureEditorViewport
 ```
 - Property names are real UPROPERTYs: `CurrentFocalLength`, `CurrentAperture`, `CurrentFocusDistance`, `FocusSettings`
-  (`Source/Runtime/CinematicCamera/Public/CineCameraComponent.h`). Nested path `FocusSettings.ManualFocusDistance` and whether
-  `get_child_possessables` returns the component for a freshly created camera — **UNVERIFIED** (test only asserts a list).
-  The Sequencer FBX camera import itself names the track `CurrentFocalLength` (`MovieSceneToolHelpers.cpp:3429`).
+  (`Source/Runtime/CinematicCamera/Public/CineCameraComponent.h`); Epic's camera skill confirms the dot path
+  `FocusSettings.ManualFocusDistance`. The Sequencer FBX camera import itself names the track `CurrentFocalLength`
+  (`Source/Editor/MovieSceneTools/Private/MovieSceneToolHelpers.cpp`).
 
 ---
 
@@ -271,7 +209,7 @@ tr = SequencerTools.find_tracks_by_type(cam_binding, unreal.MovieScene3DTransfor
   `bAutoPlay(false)`, `LoopCount (FMovieSceneSequenceLoopCount.Value; -1 infinite)`, `TickInterval`, `PlayRate(1)`, `StartTime(0, s)`,
   `bRandomStartTime`, `bDisableMovementInput`, `bDisableLookAtInput`, `bHidePlayer`, `bHideHud`, `bDisableCameraCuts`,
   `FinishCompletionStateOverride (None|ForceKeepState|ForceRestoreState)`, `bPauseAtEnd`, `bInheritTickIntervalFromOwner(true)`, `bDynamicWeighting`.
-  **There is no `bRestoreState`** in 5.8 — use `FinishCompletionStateOverride` or per-section completion mode
+  **There is no `bRestoreState`** in 5.8 or 5.9 — use `FinishCompletionStateOverride` or per-section completion mode
   (`grep -n bRestoreState .../MovieSceneSequencePlaybackSettings.h` -> no match).
 - `ALevelSequenceActor` (`Source/Runtime/LevelSequence/Public/LevelSequenceActor.h`):
   `PlaybackSettings` (:84), **`SequencePlayer` is `UE_DEPRECATED(5.4, "Direct access to SequencePlayer will be removed. Please use GetSequencePlayer()")`** (:86-88),
@@ -282,7 +220,7 @@ tr = SequencerTools.find_tracks_by_type(cam_binding, unreal.MovieScene3DTransfor
   `SetBindingByTag(FName, const TArray<AActor*>&, bool bAllowBindingsFromAsset=false)`, `AddBinding`, `AddBindingByTag(FName, AActor*, bool)`,
   `RemoveBinding`, `RemoveBindingByTag`, `ResetBinding`, `ResetBindings`, `FindNamedBinding(FName)` ("Find Binding by Tag"), `FindNamedBindings` (:177-253).
   Doc: with `bAllowBindingsFromAsset=false` the override **replaces** the asset binding and **spawnables will not spawn**; `true` adds to them.
-  Tags are authored in Sequencer (RMB binding -> Tags...) or via `tag_binding` tool.
+  Tags are authored in Sequencer (RMB binding -> Tags...) or via `MovieSceneBindingTagExtensions.TagBinding` (5.8 `tag_binding` tool).
 - Minimal C++ (composed from the signatures above):
 ```cpp
 FMovieSceneSequencePlaybackSettings S; S.bDisableMovementInput = S.bDisableLookAtInput = S.bHideHud = true;
@@ -302,7 +240,7 @@ P->Play();
   `CurrentAperture`, `CurrentFocusDistance`, `ExposureMethod`, `CustomNearClippingPlane`, `CurrentHorizontalFOV`; functions `SetFilmback,
   SetLensSettings, SetFocusSettings, SetCropSettings, SetCurrentAperture, SetCurrentFocalLength, SetFilmbackPresetByName, SetLensPresetByName,
   SetCropPresetByName, GetHorizontal/VerticalFieldOfView, static GetFilmbackPresetsCopy/GetLensPresetsCopy` (`Source/Runtime/CinematicCamera/Public/CineCameraComponent.h`).
-- Presets live in config `[/Script/CinematicCamera.CineCameraSettings]` (`Config/BaseEngine.ini:3607`):
+- Presets live in config `[/Script/CinematicCamera.CineCameraSettings]` (`Config/BaseEngine.ini`; same values in 5.9.0):
   filmbacks `16:9 Film, 16:9 Digital Film (23.76x13.365), 16:9 DSLR, Super 8mm, Super 16mm, Super 35mm, 35mm Academy, 35mm Full Aperture,
   35mm VistaVision, IMAX 70mm, APS-C (Canon), Full Frame DSLR (36x24), Micro Four Thirds`; **DefaultFilmbackPreset="16:9 Digital Film"**.
   Lenses `12mm Prime f/2.8, 30mm Prime f/1.4, 50mm Prime f/1.8, 85mm Prime f/1.8, 105mm Prime f/2, 200mm Prime f/2, 24-70mm Zoom f/2.8,
@@ -391,14 +329,14 @@ P->Play();
 
 ---
 
-## 6. New / notable in 5.7-5.8 (verified only)
+## 6. New / notable in 5.7-5.9 (verified only)
 
 - **Sequencer Anim Mixer** (`MovieSceneAnimMixer`, Experimental, off by default): `MovieSceneAnimationMixerTrack` with layers, transitions
-  (`MovieSceneAnimTransitionSectionBase`) and decorations; Control Rig can live on a mixer layer (`add_child_track_to_layer`). The MovieSceneTools
+  (`MovieSceneAnimTransitionSectionBase`) and decorations; Control Rig can live on a mixer layer (5.8 `add_child_track_to_layer`, 5.9 `SequencerAnimMixerTools.add_control_rig_to_layer`). The MovieSceneTools
   editor has `IMovieSceneAnimMixerBakeProvider.h` (`Source/Editor/MovieSceneTools/Public/`) for baking mixer output. Toolset: `SequencerAnimMixerTools`.
 - **Custom bindings** are now the model for spawnables/replaceables: `UMovieSceneSpawnableActorBinding`, `UMovieSceneReplaceableActorBinding`
-  (used by `create_camera`); scripting `AddSpawnableFrom*` on the sequence deprecated 5.5 in favour of `LevelSequenceEditorSubsystem`.
-- **Section/track conditions** exposed to scripting (`MovieSceneConditionExtensions.h`, `SequencerConditionTools`).
+  (used by 5.8 `create_camera`; 5.9 `CreateCameraBinding(false)` makes a plain possessable); scripting `AddSpawnableFrom*` on the sequence deprecated 5.5 in favour of `LevelSequenceEditorSubsystem`.
+- **Section/track conditions** exposed to scripting (`MovieSceneConditionExtensions.h`; 5.8 `SequencerConditionTools`).
 - **GameplayCameras** (`Plugins/Cameras/GameplayCameras`, "modular and data-driven camera system", **Experimental but EnabledByDefault true**):
   has Sequencer integration — `FGameplayCameraComponentTrackEditor` (tracks for `UGameplayCameraComponentBase` parameters) and a
   `MovieSceneCameraFramingZoneTrack/Section` (`GameplayCameras/Public/MovieScene/`, `GameplayCamerasEditor/Private/Sequencer/`). Camera directors:

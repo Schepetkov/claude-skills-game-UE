@@ -9,7 +9,7 @@ Template: [`templates/SceneProbe/`](../templates/SceneProbe/) — engine types o
 | File | Module | What |
 |---|---|---|
 | `AgentSceneProbe.h/.cpp` | your game module | `UAgentSceneProbe` (`UTickableWorldSubsystem`, Game + PIE worlds) and the `Agent.SceneState` console command |
-| `Editor/AgentConsoleToolset.h/.cpp` | an editor module | `RunConsole` MCP tool — the shipped toolsets have no console. Skip if your project already has one |
+| `Editor/AgentConsoleToolset.h/.cpp` | an editor module | `RunConsole` MCP tool — **5.8 only**: 5.8 ships no console tool. On 5.9 skip it and use `ConsoleSubsystem.RunConsoleCommand` |
 
 ## Install
 
@@ -18,16 +18,18 @@ Template: [`templates/SceneProbe/`](../templates/SceneProbe/) — engine types o
    — UHT of a game target cannot see `UToolsetDefinition`.
 2. **Full build with the editor closed.** A new `UCLASS` (and any header change) is not something Live Coding can
    add; a patched-in subsystem class half-exists until the next restart.
-3. `ModelContextProtocol.RefreshTools`, then check the tool is listed (`describe_toolset`).
+3. `ModelContextProtocol.RefreshTools`, then check the tool is listed (`describe_toolset` in 5.8, `describe_toolsets` in 5.9).
 
 ## Use from an agent
 
 ```
-call_tool  <your toolset>  RunConsole  {"Command": "Agent.SceneState all intro_line3"}
+call_tool  ConsoleSubsystem  RunConsoleCommand  {"command": "Agent.SceneState all intro_line3"}   # 5.9 (args camelCase)
+call_tool  <your toolset>   RunConsole         {"Command": "Agent.SceneState all intro_line3"}   # 5.8
 → read <Project>/Saved/AgentRuns/intro_line3.json from disk
 ```
 
-- **Always pass a file name.** `RunConsole` returns what the command wrote to its output device; `UE_LOG` lines go
+- **Always pass a file name.** `RunConsole` returns what the command wrote to its output device, 5.9's
+  `RunConsoleCommand` only the names of the log categories that got output; `UE_LOG` lines go
   to `GLog` and never come back through MCP. Without a file the JSON is only in the editor's log.
 - Filter: `all` (default), `camera`, `characters`, `visible` (only characters rendered in the last 0.5 s).
 - In `-game` (no editor, no MCP): `-ExecCmds="Agent.SceneState all boot"` fires on frame 1 — too early; prefer

@@ -1,4 +1,4 @@
-# Nanite — UE 5.8 reference
+# Nanite — UE 5.8 reference (re-checked against 5.9.0)
 
 Verify names/defaults against your engine before quoting:
 
@@ -27,7 +27,7 @@ grep -rn 'TEXT("r\.Nanite' Engine/Source/Runtime/Engine/Private/
 | Feature | Status |
 |---|---|
 | Opaque / Masked materials | ✅ |
-| Translucent / additive | ❌ → default material + log warning |
+| Translucent / additive | ❌ by default → default material + log warning. Opt-in: `r.Nanite.AllowTranslucency` (read-only, startup) + `r.Nanite.AllowTranslucentMaterials` (runtime) — both `0` by default, 5.9 dropped the "Heavy WIP / R&D" label but did not turn it on; shadows then follow `r.Nanite.TranslucentShadows` (Cast Dynamic Shadow as Masked) |
 | World Position Offset | ✅ but needs cluster-culling management (see WPO section) |
 | Dynamic translate / rotate / non-uniform scale | ✅ |
 | Morph targets | ❌ |
@@ -35,7 +35,7 @@ grep -rn 'TEXT("r\.Nanite' Engine/Source/Runtime/Engine/Private/
 | Dynamic tessellation + programmable displacement | ✅ |
 | Decal projection (standard decals) | ✅ |
 | Forward rendering, VR stereo, MSAA, lighting channels | ❌ |
-| Native ray tracing | fallback meshes by default; `r.RayTracing.Nanite.Mode 1` = experimental native |
+| Native ray tracing | fallback meshes by default (`r.RayTracing.Nanite.Mode 0`); `1` streamed-out mesh, `2` CLAS |
 | Custom expressions / derivative-dependent material nodes | ⚠️ artifacts possible |
 
 **Instance ceiling: 16,000,000 per scene**, streamed-in instances included. Hard clamp.
@@ -103,7 +103,7 @@ Caution from Epic's docs: some visualization modes still don't render Nanite geo
 ## When NOT to use Nanite
 
 - Low-poly / stylized assets under a few thousand triangles — the fixed overhead exceeds the savings.
-- Anything that must be translucent.
+- Anything that must be translucent (Nanite translucency exists behind `r.Nanite.AllowTranslucency`, off by default — not a production default yet).
 - Anything driven by morph targets.
 - Meshes that exist only as physics proxies or triggers.
 - Small UI/prop meshes rendered at trivial screen size.
@@ -115,6 +115,6 @@ The honest test: build the scene both ways and compare `stat GPU` + `stat nanite
 Default: RT uses the **fallback mesh**, not Nanite clusters. Consequences:
 - Coarse fallbacks → shadow/reflection mismatch against the visible surface.
 - If `r.RayTracing.RayTracingProxies.ProjectEnabled` is on, RT proxies are in play; check proxy quality when RT results look wrong.
-- `r.RayTracing.Nanite.Mode 1` enables experimental native Nanite RT. Higher fidelity, higher cost, experimental — flag that clearly if recommending it.
+- `r.RayTracing.Nanite.Mode`: `0` fallback (default) · `1` streamed-out Nanite mesh · `2` CLAS (cluster-level acceleration structures; tuned by `r.RayTracing.Nanite.CLAS.*` in 5.9). Declared in `Runtime/Engine/Private/Rendering/NaniteResources.cpp`. Higher fidelity, higher cost — measure before recommending it.
 
 Instance budget for HWRT: keep post-cull instances under ~100k on console (`Stat SceneRendering` → *Ray tracing active instances*), tightened with `r.RayTracing.Culling=3` and `r.RayTracing.Culling.Radius`.

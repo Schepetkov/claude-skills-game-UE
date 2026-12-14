@@ -32,7 +32,7 @@ Field-note frontmatter (`tools/check_skills.py` enforces it):
 ```markdown
 ---
 symptom: what you see, in the words you'd search for
-engine: "5.8.1"
+engine: "5.9.0"
 status: observed            # observed | verified — verified needs source
 date: 2026-10-27
 source: Engine/Source/...   # or an Epic doc URL, or "measurement: <hardware, before → after>"
@@ -110,7 +110,7 @@ description: >-
   the skill, so make the triggers specific.
 license: MIT
 metadata:
-  engine: "Unreal Engine 5.8"
+  engine: "Unreal Engine 5.9"
 ---
 ```
 

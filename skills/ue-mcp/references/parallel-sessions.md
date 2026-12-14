@@ -65,7 +65,7 @@ PostToolUseFailure), `status`, `release`.
 
 Lock file: `UE_EDITOR_LOCK_FILE`, else `<dir of the .uproject>/Saved/AgentLock.json` (found under
 `$CLAUDE_PROJECT_DIR` up to two levels deep, or `UE_PROJECT_DIR`), else `$CLAUDE_PROJECT_DIR/.claude/editor-lock.json`.
-MCP tool prefix: `UE_MCP_TOOL_PREFIX` (default `mcp__unreal__` — the server key in `.mcp.json` is `unreal`).
+MCP tool prefixes: `UE_MCP_TOOL_PREFIX`, comma list (default `mcp__unreal-mcp__,mcp__unreal__`). `ModelContextProtocol.GenerateClientConfig` names the server `unreal-mcp` (5.8 and 5.9), so its tools arrive as `mcp__unreal-mcp__call_tool`; before this default the hook only knew `mcp__unreal__` and never saw calls through a generated config. Match the key your `.mcp.json` actually has.
 `UE_EDITOR_DENY=live-coding` (comma list of operation names) denies an operation for every session outright — set it
 in the hook command (`UE_EDITOR_DENY=live-coding python …/editor-lock.py pre`) where Live Coding keeps crashing the editor.
 
@@ -83,15 +83,15 @@ Add to the project's `.claude/settings.json` (merge with existing `hooks`):
 {
   "hooks": {
     "PreToolUse": [
-      { "matcher": "mcp__unreal__call_tool|Bash|PowerShell",
+      { "matcher": "mcp__unreal(-mcp)?__call_tool|Bash|PowerShell",
         "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/editor-lock.py\" pre", "timeout": 10 }] }
     ],
     "PostToolUse": [
-      { "matcher": "mcp__unreal__call_tool|Bash|PowerShell",
+      { "matcher": "mcp__unreal(-mcp)?__call_tool|Bash|PowerShell",
         "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/editor-lock.py\" post", "timeout": 10 }] }
     ],
     "PostToolUseFailure": [
-      { "matcher": "mcp__unreal__call_tool|Bash|PowerShell",
+      { "matcher": "mcp__unreal(-mcp)?__call_tool|Bash|PowerShell",
         "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/editor-lock.py\" post", "timeout": 10 }] }
     ]
   }
@@ -100,13 +100,16 @@ Add to the project's `.claude/settings.json` (merge with existing `hooks`):
 
 - `python` must resolve to Python 3 (`python3` on most Linux/macOS). On Windows, if your hooks run in PowerShell,
   add `"shell": "bash"` to each hook entry so `$CLAUDE_PROJECT_DIR` expands (Git Bash).
-- With `bEnableToolSearch` off, tools are registered natively (`mcp__unreal__<tool>`): widen the matcher to `mcp__unreal__.*`.
+- With `bEnableToolSearch` off, tools are registered natively (`mcp__unreal-mcp__<tool>`): widen the matcher to `mcp__unreal(-mcp)?__.*`.
 - Add the lock to the project's CLAUDE.md in two lines: what is exclusive, and "PIE with the lock free = the human's".
 
 ### Tune it
 
-- Edit `MCP_OPS` / `SHELL_OPS` at the top of the hook: your project's console tool may start PIE or open maps
-  through other names (e.g. `RunConsole("open MyMap")` is not caught by the default `load-level` pattern).
+- Edit `MCP_OPS` / `SHELL_OPS` at the top of the hook if your project's tools start PIE or open maps under other
+  names. Covered by default: `StartPIE`/`StopPIE`, `CompileLiveCoding`/`EnableLiveCoding` (not the read-only
+  `IsLiveCodingReady`), `LoadLevel` (not `LoadLevelInstance` or `OpenLevelSequenceAsync`), console `open`/`travel`
+  through any console tool (5.9 `ConsoleSubsystem.RunConsoleCommand`), `ExitEditor`. MCP calls are also checked
+  against `SHELL_OPS`: 5.9's `ShellToolset.RunShellCommand` can start `Build.bat` or a commandlet from the editor.
 - Classification is a regex over the call's text: a `grep Build.bat` also counts as a build. Harmless while the
   lock is free; denied while a peer holds it.
 - Two hooks firing in the same millisecond can both see "free" — the file is replaced atomically, but there is no
@@ -117,11 +120,11 @@ Add to the project's `.claude/settings.json` (merge with existing `hooks`):
 ```bash
 H=.claude/hooks/editor-lock.py
 ev() { printf '{"session_id":"%s","hook_event_name":"%s","tool_name":"%s","tool_input":%s}' "$@"; }
-ev A PreToolUse  mcp__unreal__call_tool '{"tool_name":"StartPIE"}' | python $H pre    # takes the lock
-ev A PostToolUse mcp__unreal__call_tool '{"tool_name":"StartPIE"}' | python $H post   # PIE holds it
+ev A PreToolUse  mcp__unreal-mcp__call_tool '{"tool_name":"StartPIE"}' | python $H pre    # takes the lock
+ev A PostToolUse mcp__unreal-mcp__call_tool '{"tool_name":"StartPIE"}' | python $H post   # PIE holds it
 ev B PreToolUse  Bash '{"command":"Build.bat MyGameEditor Win64 Development"}' | python $H pre   # -> deny JSON
-ev A PreToolUse  mcp__unreal__call_tool '{"tool_name":"StopPIE"}'  | python $H pre
-ev A PostToolUse mcp__unreal__call_tool '{"tool_name":"StopPIE"}'  | python $H post   # released
+ev A PreToolUse  mcp__unreal-mcp__call_tool '{"tool_name":"StopPIE"}'  | python $H pre
+ev A PostToolUse mcp__unreal-mcp__call_tool '{"tool_name":"StopPIE"}'  | python $H post   # released
 ev B PreToolUse  Bash '{"command":"Build.bat MyGameEditor Win64 Development"}' | python $H pre   # allowed
 python $H status; python $H release
 ```

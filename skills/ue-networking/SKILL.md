@@ -1,18 +1,18 @@
 ---
 name: ue-networking
-description: Unreal Engine 5.8 multiplayer — replication (legacy + Iris), Push Model, RPCs, subobjects, relevancy/dormancy, bandwidth budgeting, lag/jitter simulation, and network profiling. Use when writing or debugging any replicated actor/component/property, choosing between Iris and the generic replication system, diagnosing desync/rubber-banding/"it works in PIE but not on a dedicated server", or tuning net bandwidth.
+description: Unreal Engine 5.9 multiplayer — replication (legacy + Iris), Push Model, RPCs, subobjects, relevancy/dormancy, bandwidth budgeting, lag/jitter simulation, and network profiling. Use when writing or debugging any replicated actor/component/property, choosing between Iris and the generic replication system, diagnosing desync/rubber-banding/"it works in PIE but not on a dedicated server", or tuning net bandwidth.
 license: MIT
 metadata:
-  engine: "Unreal Engine 5.8"
+  engine: "Unreal Engine 5.9"
 ---
 
-# UE 5.8 Networking
+# UE 5.9 Networking
 
 ## Ground truth rule (read first)
 
 **Never quote a cvar, ini key, or engine API from memory or from a web doc without verifying it against the engine build you are actually targeting.** Epic's published documentation lags the source, sometimes by a full rename.
 
-Two verified examples as of 5.8.1: the MegaLights doc page says `r.MegaLights.Allow` while the source declares `r.MegaLights.Allowed`; and `bUseIris = true` in `*.Target.cs` — repeated across blogs and AI answers — **does not exist** in 5.8's UnrealBuildTool at all.
+Two verified examples as of 5.8.1: the MegaLights doc page says `r.MegaLights.Allow` while the source declares `r.MegaLights.Allowed`; and `bUseIris = true` in `*.Target.cs` — repeated across blogs and AI answers — **does not exist** in 5.8's UnrealBuildTool at all (still absent in 5.9.0).
 
 Locate the engine source (see [Finding the engine source](#finding-the-engine-source) at the bottom), then:
 
@@ -25,7 +25,7 @@ grep -rn "SetNetDormancy" Engine/Source/Runtime/Engine/Classes/GameFramework/Act
 
 ## Decision 1: Iris or generic replication?
 
-In 5.8 Iris is **production-ready** (it was Experimental through 5.7). It is still **opt-in**; the generic system remains the default.
+Since 5.8 Iris is **production-ready** (it was Experimental through 5.7). It is still **opt-in** in 5.9.0 (`GUseIrisReplication = 0` in `Runtime/Net/Iris/Private/Iris/IrisConfig.cpp`); the generic system remains the default.
 
 | Concurrent replicated actors | Recommendation |
 |---|---|
@@ -145,7 +145,7 @@ Console commands and switches (grep each in source before relying on it):
 | `-NetTrace=1` + Unreal Insights | Per-property bandwidth attribution — the only way to find *which* property is eating the pipe |
 | `Log LogNetTraffic Verbose` | Per-call RPC tracing |
 
-Insights: launch with `-trace=cpu,gpu,frame,net -NetTrace=1`, then the **Networking** tab attributes bytes to properties and RPCs by name.
+Insights: launch with `-trace=cpu,gpu,frame,net -NetTrace=1`, then the **Networking** tab attributes bytes to properties and RPCs by name. 5.9 adds a **Network Waste** view there (toolbar toggle): per-class poll / send / bandwidth waste % — what was polled or sent without changing anything. Iris only; legacy replication is not supported (`TraceInsights/Private/Insights/NetworkingProfiler/Widgets/SNetworkWasteView.cpp`).
 
 ## Common bugs, ranked by how often they appear
 
@@ -173,13 +173,13 @@ Turn-based designs invert the usual real-time assumptions — apply these instea
 | Engine type | Where the source lives |
 |---|---|
 | **Source build** | The `EngineAssociation` GUID in the `.uproject` maps to a path under `HKCU:\SOFTWARE\Epic Games\Unreal Engine\Builds` (Windows) or `~/.config/Epic/UnrealEngine/Install.ini` (Linux). Full `Engine/Source/` tree — everything in this skill is greppable. |
-| **Launcher install** | `EngineAssociation` is a version string (`"5.8"`). Path under `HKLM:\SOFTWARE\EpicGames\Unreal Engine\<version>` → `InstalledDirectory`. Ships public headers but **not** the `Private/` sources where most cvars are declared. |
+| **Launcher install** | `EngineAssociation` is a version string (`"5.9"`). Path under `HKLM:\SOFTWARE\EpicGames\Unreal Engine\<version>` → `InstalledDirectory`. Ships public headers but **not** the `Private/` sources where most cvars are declared. |
 
 With only a Launcher install, confirm cvar names at runtime instead: the console autocompletes them, and `DumpConsoleCommands` writes the full list. Say explicitly which method you used when quoting a name.
 
 ## Related
 
-- [references/iris.md](references/iris.md) — Iris enable steps verified against 5.8.1 source, filtering/prioritization, what breaks
+- [references/iris.md](references/iris.md) — Iris enable steps verified against 5.8.1 source, re-checked on 5.9.0, filtering/prioritization, what breaks
 - [references/replication-cookbook.md](references/replication-cookbook.md) — copy-paste patterns: conditions, fast arrays, dormancy, RPC validation
 
 ## Field notes from other projects

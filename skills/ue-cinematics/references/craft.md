@@ -3,7 +3,7 @@
 Compiled 2026-10-23. Every rule carries its source in [brackets]. Two tags mark how sure a rule is:
 - `[synth]` = my own derivation from the cited rules plus camera geometry, not stated by any one source.
   Treat these as defaults to check in a frame, not as industry fact.
-- `[engine]` = read from a UE 5.8.2 source tree (see `engine-api.md`).
+- `[engine]` = read from a UE 5.8.2 source tree, CineCamera defaults re-checked in 5.9.0 (see `engine-api.md`).
 
 Caveat on sources: the key game talks are GDC Vault videos (Witcher 3 2016, AC Odyssey 2019). Their full
 contents could not be fetched, so the game-specific rules below come from published write-ups of those

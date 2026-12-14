@@ -1,12 +1,12 @@
 ---
 name: ue-performance
-description: Unreal Engine 5.8 performance and optimization — profiling methodology (stat unit, Unreal Insights, GPU Visualizer), finding the real bottleneck (Game/Draw/GPU/RHIT), hitch and shader-stutter elimination via PSO precaching, tick and Blueprint cost, GC and memory, streaming and World Partition. Use when something is slow, stuttery, or memory-heavy, when setting a frame budget, or before claiming any optimization worked.
+description: Unreal Engine 5.9 performance and optimization — profiling methodology (stat unit, Unreal Insights, GPU Visualizer), finding the real bottleneck (Game/Draw/GPU/RHIT), hitch and shader-stutter elimination via PSO precaching, tick and Blueprint cost, GC and memory, streaming and World Partition, and 5.9 agent-run captures (-AgentMode, Agent.PerfCapture, PerfToolset). Use when something is slow, stuttery, or memory-heavy, when setting a frame budget, or before claiming any optimization worked.
 license: MIT
 metadata:
-  engine: "Unreal Engine 5.8"
+  engine: "Unreal Engine 5.9"
 ---
 
-# UE 5.8 Performance
+# UE 5.9 Performance
 
 ## Ground truth rule (read first)
 
@@ -28,7 +28,7 @@ Corollaries that are violated constantly:
 stat unit
 ```
 
-Reads out **Frame / Game / Draw / GPU / RHIT / DynRes**. In 5.8 it also shows GPU VRAM usage and budget, frame numbers, and UTC timestamps (`stats.UnitTimestamp 1`).
+Reads out **Frame / Game / Draw / GPU / RHIT / DynRes**. Since 5.8 it also shows GPU VRAM usage and budget, frame numbers, and UTC timestamps (`stats.UnitTimestamp 1`).
 
 Interpretation:
 
@@ -150,7 +150,7 @@ obj list class=<Class>
 5.8 memory changes worth knowing:
 - **MallocBinned3 is the default allocator on Windows**; max small bin is now 14 KB.
 - **Asset registry tag data is memory-mapped** — "reduces RAM by GBs in large projects". If a large project still shows huge registry memory, suspect a stale/unbuilt registry.
-- D3D12 buffer allocators support async pool pre-allocation on background threads.
+- Streaming changes (JIT async loading, faster HLOD visibility, PCG scheduler) and D3D12 async pool pre-allocation: [references/profiling.md](references/profiling.md#streaming-58).
 
 **Garbage collection** — GC spikes show as a Frame ≫ Game/Draw/GPU stall:
 
@@ -165,6 +165,8 @@ gc.MaxObjectsInGame                 # raise only with evidence; it costs memory
 - `s.LevelStreamingLowMemoryActorsPendingPurgeCount`
 - `wp.Runtime.LevelStreamingContinuouslyIncrementalGCWhileActorsPendingPurgeForWP` (World Partition variant)
 
+These smooth GC across frames instead of paying it in one spike — the right first move when you see periodic identical-size hitches.
+
 **Cooked-only GC crash — UObject cache on a native CDO.** Native CDOs (and objects created during module load) sit in
 the disregard-for-GC set in cooked builds (closed in `PreInitPostStartupScreen`), so the GC never walks their
 `UPROPERTY` references: a `TMap<…, TObjectPtr<UTexture2D>>` cache on a CDO lets the texture die and the next GC crashes
@@ -173,12 +175,8 @@ subsystems are created after the set closes and may use `UPROPERTY`. Without a d
 minidump + `dumpbin /disasm`; a crash in `FlushQueuedReferences` points at the owner of the bad field.
 [`scripts/minidump_stack.py`](scripts/minidump_stack.py) does the dbghelp part: `UEMinidump.dmp` → the crashing thread's
 frames with function and file:line (a stack scan, so read the first project frames under the faulting engine ones).
-These smooth GC across frames instead of paying it in one spike — the right first move when you see periodic identical-size hitches.
-
-**Streaming (5.8):**
-- Streamable Manager just-in-time async loading: opt in with `UE_ENABLE_STREAMABLE_JIT_ASYNC_LOADING=1` + `bUseJustInTimeAsyncLoader=true`; tune with `s.StreamableJITAsyncLoadingInitialBatchingFactor` (default `0.25`).
-- HLOD visibility updates are ~139× faster (Epic's CitySample number), with SSIM perceptual diff avoiding needless rebuilds.
-- PCG runtime generation scheduler cut game-thread cost up to 30%; `pcg.RuntimeGeneration.TimeBetweenRuntimeGenSchedulerTicks` reduces scheduling overhead further.
+5.9: run `Engine/Extras/AgentTools/ue_crash_triage.py <Saved/Crashes>` first (one line per distinct crash/ensure with
+top frames, from `CrashContext.runtime-xml` and the log); the minidump script when the frames are bare addresses.
 
 ## Measuring without a console (standalone run)
 
@@ -200,6 +198,9 @@ in **`<Engine>/Saved/Profiling/CSV/`** with `FrameTime`, `GameThreadTime`, `Rend
   textures are decoded on demand (`LogTextureFormatOodle` mid-run). Packaged Development build, same scene: the load
   hitches gone, the real ones are `PSOPrecacheState: Missed`. Judge load times and PSO hitches only on a packaged build;
   `-clearPSODriverCache` gives the cold first launch (it deletes the GPU vendor's PSO cache folder).
+5.9 shortcut: `-AgentMode`, `-AgentCapture=<name> -AgentPerf=<s>` / `Agent.PerfCapture <s>` (percentile frame times in
+`Saved/Agent/`), `PerfToolset` over MCP, `Engine/Extras/AgentTools/` — [references/profiling.md](references/profiling.md#agent-runs-59).
+
 ## Frame budget: state it before optimizing
 
 At 60 fps you have **16.6 ms**; at 30 fps, 33.3 ms. Split it explicitly, e.g. for 60 fps:
@@ -230,7 +231,7 @@ If a change didn't measurably help, say so and revert it. An unmeasured "optimiz
 | Engine type | Where the source lives |
 |---|---|
 | **Source build** | The `EngineAssociation` GUID in the `.uproject` maps to a path under `HKCU:\SOFTWARE\Epic Games\Unreal Engine\Builds` (Windows) or `~/.config/Epic/UnrealEngine/Install.ini` (Linux). |
-| **Launcher install** | `EngineAssociation` is a version string (`"5.8"`). Path under `HKLM:\SOFTWARE\EpicGames\Unreal Engine\<version>` → `InstalledDirectory`. Public headers only. |
+| **Launcher install** | `EngineAssociation` is a version string (`"5.9"`). Path under `HKLM:\SOFTWARE\EpicGames\Unreal Engine\<version>` → `InstalledDirectory`. Public headers only. |
 
 With only a Launcher install, confirm cvar names at runtime: the console autocompletes them, and `DumpConsoleCommands` writes the full list.
 

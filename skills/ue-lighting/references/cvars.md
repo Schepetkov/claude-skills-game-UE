@@ -1,6 +1,6 @@
-# Lighting cvars — UE 5.8
+# Lighting cvars — UE 5.9
 
-Names below were taken from 5.8 doc pages and cross-checked against a 5.8.1 source tree. **Defaults change between hotfixes — confirm against your own engine before quoting a default:**
+Names below were taken from 5.8 doc pages, cross-checked against a 5.8.1 source tree and re-checked against 5.9.0 (every name here exists in 5.9.0; renames are marked). **Defaults change between hotfixes — confirm against your own engine before quoting a default:**
 
 ```bash
 grep -rn -A6 'TEXT("r\.Lumen\.ScreenProbeGather\.DownsampleFactor")' \
@@ -47,9 +47,11 @@ Ordered by (win ÷ risk). Apply top-down.
 | `r.LumenScene.Radiosity.UpdateFactor` | indirect bounce refresh rate |
 | `r.LumenScene.DirectLighting.MaxLightsPerTile` | caps per-tile light cost in the surface cache |
 | `r.Lumen.HardwareRayTracing.MaxIterations` | early ray termination; too low → over-occlusion artifacts |
+| ~~`r.Lumen.HardwareRayTracing.Inline`~~, ~~`r.Lumen.<pass>.HardwareRayTracing`~~ | **removed in 5.9** — HWRT is inline-only and on for every pass when Lumen uses HWRT. Delete from configs |
 | `r.Lumen.TraceMeshSDFs` | `0` → SWRT uses merged Global Distance Field only |
 | `r.Lumen.HeightFog` / `r.Lumen.HeightFogOnGI` | **new default-on in 5.8**; explains fog appearance changes after upgrade |
 | `r.Lumen.AsyncCompute` | `0` **only while profiling**. Leave on in shipping |
+| `r.Lumen.WorldCache.*`, `r.LumenPT.*` | 5.9 **experimental**: World Cache (replaces the surface cache with one filled from hit lighting) and LumenPT (reference mode for direct + indirect). `...Supported` is read-only `0` by default — leave off in production |
 
 ---
 
@@ -57,11 +59,11 @@ Ordered by (win ÷ risk). Apply top-down.
 
 | Cvar | Note |
 |---|---|
-| `r.RayTracing` | master gate for HWRT and MegaLights |
+| `r.RayTracing` | master gate for HWRT, and so for MegaLights (5.9 has no software fallback) |
 | `r.RayTracing.Culling` | `3` recommended in Epic's Lumen performance guide |
 | `r.RayTracing.Culling.Radius` | e.g. `15000`. Tighten aggressively — instance count is the HWRT cost driver |
 | `r.RayTracing.RayTracingProxies.ProjectEnabled` | RT proxies for Nanite meshes |
-| `r.RayTracing.Nanite.Mode` | `1` = experimental native Nanite ray tracing instead of fallback meshes |
+| `r.RayTracing.Nanite.Mode` | `0` fallback meshes · `1` streamed-out Nanite mesh · `2` CLAS (cluster-level acceleration structures). Same values in 5.8.4 and 5.9.0 (`Runtime/Engine/Private/Rendering/NaniteResources.cpp`) |
 
 Budget: **< ~100k post-cull instances** on console. Measure via `Stat SceneRendering` → *Ray tracing active instances*.
 
@@ -69,7 +71,9 @@ Per-primitive flags that matter more than any cvar: **Visible In Ray Tracing** (
 
 ---
 
-## MegaLights (names verified in 5.8.1 source)
+## MegaLights (names verified in 5.9.0 source)
+
+5.9: MegaLights runs only with hardware ray tracing (inline RT); the distance-field path and `r.MegaLights.SoftwareRayTracing.Allow` are gone.
 
 | Cvar | Note |
 |---|---|
@@ -79,13 +83,14 @@ Per-primitive flags that matter more than any cvar: **Visible In Ray Tracing** (
 | `r.MegaLights.DirectionalLights` | **off by default** |
 | `r.MegaLights.DownsampleMode` | primary perf lever |
 | `r.MegaLights.NumSamplesPerPixel` | secondary perf lever |
-| `r.MegaLights.MinSampleWeight` | sample rejection |
-| `r.MegaLights.LightAttenuationFalloff` | `0` disables the light-culling heuristic |
+| `r.LightCulling.MinSampleWeight` | sample rejection, default 0.001. 5.8 name `r.MegaLights.MinSampleWeight` — deprecated alias in 5.9, removed in 6.0 |
+| `r.LightCulling.LightAttenuationFalloff` | early light culling by estimated energy, default 0.18; lower = faster, cuts lights sooner. 5.8 name `r.MegaLights.LightAttenuationFalloff` (deprecated alias) |
 | `r.MegaLights.GuideByHistory` | temporal guiding — reduces noise, can add ghosting |
 | `r.MegaLights.LightingDataFormat` | precision/memory |
 | `r.MegaLights.WaveOps`, `r.MegaLights.FastClear`, `r.MegaLights.HairStrands.FastClear` | platform-level micro-opts |
 | `r.MegaLights.ScreenTraces.Quality` | new in 5.8 |
-| `r.MegaLights.Debug`, `.Debug.CursorX/Y`, `.Debug.LightId`, `.Debug.VisualizeLight`, `.Debug.VisualizeTraces`, `.Debug.VolumeSliceIndex` | per-pixel debugging |
+| `r.MegaLights.Transmission` | new in 5.9; subsurface transmission; BaseScalability turns it off at Shadow Low/Medium |
+| `r.MegaLights.Debug`, `r.DebugCursor.X/Y` (5.8: `.Debug.CursorX/Y`), `.Debug.LightId`, `.Debug.VisualizeLight`, `.Debug.VisualizeTraces`, `.Debug.VolumeSliceIndex` | per-pixel debugging |
 | `r.MegaLights.Reset` | reset temporal history |
 | `r.MegaLights.SimpleLightMode` | particle light handling |
 
@@ -103,6 +108,8 @@ Per-light properties: **Allow MegaLights**, **MegaLights Shadow Method** (Ray Tr
 | `r.Shadow.Virtual.Nanite.AllowTessellationLocal` | same for local lights |
 | `r.Shadow.Virtual.ResolutionLodBiasDirectional` / `...Local` | global quality/perf bias |
 | `r.Shadow.Virtual.Cache` | caching — turning it off is a diagnostic, never a fix |
+| `r.Shadow.Virtual.ProjectionMethodDirectional` | 5.9; `0` SMRT (default) · `1` SPCSS — faster, lower quality, directional only. Scalability: `1` at Shadow Low/Medium |
+| `r.Shadow.Virtual.PCSS.*` | 5.9; SPCSS tuning |
 
 Diagnose with the **Virtual Shadow Map** viewmode; page allocation and invalidation views identify the offending primitive by name.
 

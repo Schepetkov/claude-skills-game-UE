@@ -1,12 +1,12 @@
 ---
 name: ue-assets
-description: Unreal Engine 5.8 3D asset pipeline — mesh import (Interchange/FBX/glTF), Nanite (static, skeletal, foliage, assemblies), LODs and fallbacks, collision, UVs and lightmaps, materials and texture budgets, virtual textures, instancing, HLOD/World Partition streaming. Use when importing or authoring meshes, deciding Nanite vs LOD, fixing bad collision/UVs/scale/pivots, cutting mesh or texture memory, or bringing AI-generated meshes into a project.
+description: Unreal Engine 5.9 3D asset pipeline — mesh import (Interchange/FBX/glTF), Nanite (static, skeletal, foliage, assemblies), LODs and fallbacks, collision, UVs and lightmaps, materials and texture budgets, virtual textures, instancing, HLOD/World Partition streaming. Use when importing or authoring meshes, deciding Nanite vs LOD, fixing bad collision/UVs/scale/pivots, cutting mesh or texture memory, or bringing AI-generated meshes into a project.
 license: MIT
 metadata:
-  engine: "Unreal Engine 5.8"
+  engine: "Unreal Engine 5.9"
 ---
 
-# UE 5.8 Asset & Geometry Pipeline
+# UE 5.9 Asset & Geometry Pipeline
 
 ## Ground truth rule (read first)
 
@@ -19,7 +19,7 @@ grep -rn 'FallbackRelativeError\|PositionPrecision' Engine/Source/Runtime/Engine
 
 ## Decision 1: Nanite or traditional LODs?
 
-Default in 5.8 is **Nanite for almost all opaque/masked geometry**. Use LODs when Nanite can't apply.
+Default since 5.8 is **Nanite for almost all opaque/masked geometry**. Use LODs when Nanite can't apply.
 
 **Nanite works on:** static meshes, skeletal meshes, geometry collections; static mesh / skeletal mesh / instanced static mesh / spline mesh / HISM components, foliage painter, landscape grass.
 
@@ -27,11 +27,11 @@ Default in 5.8 is **Nanite for almost all opaque/masked geometry**. Use LODs whe
 
 | Not supported | Consequence |
 |---|---|
-| Translucent / additive blend modes | falls back to default material + warning in log |
+| Translucent / additive blend modes | falls back to default material + warning in log — unless the project opts in to Nanite translucency: `r.Nanite.AllowTranslucency` (read-only, startup) + `r.Nanite.AllowTranslucentMaterials` (runtime) — both `0` by default, 5.9 dropped the "Heavy WIP / R&D" label but did not turn it on |
 | Morph targets | any morph-driven mesh stays non-Nanite |
 | Forward renderer, VR stereo, MSAA | project-wide blocker |
 | Lighting channels | can't isolate lights per mesh |
-| Native ray tracing (default) | RT uses fallback/proxy meshes; `r.RayTracing.Nanite.Mode 1` is experimental native |
+| Native ray tracing (default) | RT uses fallback/proxy meshes; `r.RayTracing.Nanite.Mode` `1` = streamed-out Nanite mesh, `2` = CLAS (5.9 adds `r.RayTracing.Nanite.CLAS.*` tuning) |
 | Custom expressions / derivative-dependent material nodes | may produce artifacts |
 
 **Hard limit:** 16 million Nanite instances per scene (streamed-in included). Not a soft budget — it's clamped.
@@ -143,7 +143,7 @@ If the `meshy-3d-generation` skill is installed, it handles the generation side;
 | Engine type | Where the source lives |
 |---|---|
 | **Source build** | The `EngineAssociation` GUID in the `.uproject` maps to a path under `HKCU:\SOFTWARE\Epic Games\Unreal Engine\Builds` (Windows) or `~/.config/Epic/UnrealEngine/Install.ini` (Linux). |
-| **Launcher install** | `EngineAssociation` is a version string (`"5.8"`). Path under `HKLM:\SOFTWARE\EpicGames\Unreal Engine\<version>` → `InstalledDirectory`. Public headers only — no `Private/` sources. |
+| **Launcher install** | `EngineAssociation` is a version string (`"5.9"`). Path under `HKLM:\SOFTWARE\EpicGames\Unreal Engine\<version>` → `InstalledDirectory`. Public headers only — no `Private/` sources. |
 
 With only a Launcher install, confirm cvar names at runtime: the console autocompletes them, and `DumpConsoleCommands` writes the full list.
 

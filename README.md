@@ -1,9 +1,9 @@
 <!-- markdownlint-disable MD033 -->
-# Game Dev Skills for Claude Code — Unreal Engine 5.8
+# Game Dev Skills for Claude Code — Unreal Engine 5.9
 
 Agent Skills that make [Claude Code](https://claude.com/claude-code) genuinely useful on an Unreal Engine project instead of confidently wrong about it.
 
-Ten skills: eight covering networking, lighting, assets, performance, UI, cinematics, the engine's new built-in MCP server, and AI 3D-asset generation — written against **UE 5.8** and verified against a 5.8.1 source tree, not recalled from training data — plus two engine-agnostic ones for how the agent itself works on a long project: retros, a task journal, memory hygiene, independent review, and a `/retro` command that closes a session.
+Ten skills: eight covering networking, lighting, assets, performance, UI, cinematics, the engine's new built-in MCP server, and AI 3D-asset generation — written against **UE 5.8**, verified against a 5.8.1 source tree and brought up to **UE 5.9.0** from its source and the 5.8.4 → 5.9.0 diff, not recalled from training data — plus two engine-agnostic ones for how the agent itself works on a long project: retros, a task journal, memory hygiene, independent review, and a `/retro` command that closes a session.
 
 And tooling for running several agent sessions on one live editor: an editor-lock hook so they don't stop each other's PIE or crash each other with Live Coding, and a scene probe that lets the agent read what is on screen instead of asking you to look.
 
@@ -17,10 +17,11 @@ And tooling for running several agent sessions on one live editor: an editor-loc
 
 Ask any LLM about an Unreal cvar and you get a plausible name that may or may not exist. Two examples found while writing these skills:
 
-| What the model / doc says | What UE 5.8.1 actually has |
+| What the model / doc says | What the engine source actually has |
 |---|---|
-| `r.MegaLights.Allow` (Epic's own doc page) | `r.MegaLights.Allowed`, plus `r.MegaLights.EnableForProject` and `r.MegaLights.Supported`, which the doc never mentions |
-| `bUseIris = true;` in `*.Target.cs` (repeated across blogs and AI answers) | **does not exist** in 5.8's UnrealBuildTool. Iris is enabled via `net.Iris.UseIrisReplication` + `FIrisNetDriverConfig` |
+| `r.MegaLights.Allow` (Epic's own doc page) | `r.MegaLights.Allowed`, plus `r.MegaLights.EnableForProject` and `r.MegaLights.Supported`, which the doc never mentions (5.8.1) |
+| `r.MegaLights.MinSampleWeight` (5.8 name, still in every guide) | `r.LightCulling.MinSampleWeight` in 5.9 — the old name is a deprecated alias until 6.0 |
+| `bUseIris = true;` in `*.Target.cs` (repeated across blogs and AI answers) | **does not exist** in 5.8's or 5.9's UnrealBuildTool. Iris is enabled via `net.Iris.UseIrisReplication` + `FIrisNetDriverConfig` |
 
 So every skill here opens with the same rule: **verify against the engine source you are actually building against, before quoting anything.** Each skill ships the exact `grep` commands to do it, plus instructions for locating the engine source from your `.uproject`.
 
@@ -33,12 +34,12 @@ The rest is what the docs don't put in one place: decision trees, cost orderings
 | Skill | Covers | Reach for it when |
 |---|---|---|
 | **`ue-networking`** | Replication (generic + Iris), Push Model, RPCs, subobjects, relevancy/dormancy, bandwidth, `-NetTrace` | Any replicated property. "Works in PIE, broken on dedicated server." Choosing Iris vs generic |
-| **`ue-lighting`** | Lumen + **Lumen Lite**, MegaLights, Virtual Shadow Maps, Substrate, ray tracing scene, scalability tiers | Scene lighting setup, GPU budget, noise/leaking/flicker/ghosting, per-platform quality |
+| **`ue-lighting`** | Lumen + **Lumen Lite**, MegaLights (HWRT-only in 5.9), Virtual Shadow Maps (+ 5.9 SPCSS), Substrate, ray tracing scene, scalability tiers | Scene lighting setup, GPU budget, noise/leaking/flicker/ghosting, per-platform quality |
 | **`ue-assets`** | Import (Interchange/FBX/glTF), Nanite (static/skeletal/foliage/assemblies), collision, UVs, textures, instancing, HLOD | Importing meshes, Nanite vs LOD, bad collision or scale, cutting mesh/texture memory |
-| **`ue-performance`** | `stat unit` → bottleneck, Unreal Insights, GPU Visualizer, PSO precaching, tick/Blueprint cost, GC, streaming | Anything slow or stuttery. Setting a frame budget. Before claiming an optimization worked |
-| **`ue-ui`** | UMG + Slate, CommonUI, the 5.8 **Unified Input System**, gamepad focus/navigation, DPI & safe zones, widget perf | HUD/menus, gamepad UI, focus bugs, UI eating frame time |
-| **`ue-cinematics`** | Directing in-engine cutscenes and dialogue: beats, blocking, axis/180, coverage kit with lenses, cutting on line events, creature reveals, Sequencer over MCP (339 tools), FK Control Rig additive layers and baking, runtime playback | Staging a cutscene or conversation. "Our cinematics look flat." Editing a clip for a scene |
-| **`ue-mcp`** | UE 5.8's built-in **Unreal MCP** server — setup, the 26 toolsets (and which 5 `AllToolsets` silently skips), tool search, custom tools in C++/Python, safety, field notes. **Parallel sessions** on one editor with an opt-in lock hook; a **scene probe** C++ template (scene state as JSON) and a `RunConsole` tool | Connecting an agent to a live editor. Writing project-specific MCP tools. Several sessions on one editor. Letting the agent check a scene itself |
+| **`ue-performance`** | `stat unit` → bottleneck, Unreal Insights, GPU Visualizer, PSO precaching, tick/Blueprint cost, GC, streaming, 5.9 agent runs (`-AgentMode`, `Agent.PerfCapture`, `PerfToolset`) | Anything slow or stuttery. Setting a frame budget. Before claiming an optimization worked |
+| **`ue-ui`** | UMG + Slate, CommonUI, the 5.8 **Unified Input System**, gamepad focus/navigation, DPI & safe zones, widget perf, 5.9 UI debugging toolsets | HUD/menus, gamepad UI, focus bugs, UI eating frame time |
+| **`ue-cinematics`** | Directing in-engine cutscenes and dialogue: beats, blocking, axis/180, coverage kit with lenses, cutting on line events, creature reveals, Sequencer over MCP (5.9: ~720 native tools + Epic's Sequencer agent skills; 5.8 names mapped), FK Control Rig additive layers and baking, runtime playback | Staging a cutscene or conversation. "Our cinematics look flat." Editing a clip for a scene |
+| **`ue-mcp`** | UE 5.9's built-in **Unreal MCP** server (on by default) — setup and lock-down, the 5.9 toolsets (43 in `AllToolsets`, which ones stay out, which to switch off: shell, file system, Python), tool search, Epic's agent skills, custom tools in C++/Python, safety, field notes with 5.8 → 5.9 tool names. **Parallel sessions** on one editor with an opt-in lock hook; a **scene probe** C++ template (scene state as JSON) and a `RunConsole` tool (5.9 also ships `ConsoleSubsystem.RunConsoleCommand`) | Connecting an agent to a live editor. Writing project-specific MCP tools. Several sessions on one editor. Letting the agent check a scene itself |
 | **`meshy-3d-generation`** | [Meshy AI](https://meshy.ai) API — text/image→3D, texturing, rigging, animation | Generating 3D assets. Pairs with `ue-assets` for the cleanup pass before import |
 | **`agent-workflow`** | Engine-agnostic working discipline: a retro after every significant task whose output is a change (skill, rule, hook, tool), a sqlite task journal with rounds-per-area stats, auto-memory hygiene, speaking up, review by a second model, measured skill optimization | A task took several rounds of corrections. Memory feels stale. Before committing to a spec. "Why does this keep happening?" |
 | **`retro`** | The `/retro` command: closes a session or an accepted task — rounds and causes, a change per cause, what worked written down, stale memory cleaned, lessons for everyone sent here as a pull request, a journal entry, a few-line report | End of a session. A task was accepted or abandoned. Typed by the human, never auto-loaded |
@@ -56,11 +57,23 @@ The UE skills make the agent right about the engine. `agent-workflow` and the `u
 - **Parallel sessions don't collide.** A file lock taken by a Claude Code hook guards PIE, Live Coding, level loads, builds and editor restarts; a PIE running without the lock is yours and is never stopped.
 - **Memory stays honest.** State notes expire once accepted, lessons move into skills, claims are checked against git.
 
-### What 5.8 specifically changed
+### What 5.9 changed
 
-These skills are current on the 5.8 deltas, not 5.3-era advice:
+Read from the 5.9.0 source and the 5.8.4 → 5.9.0 diff:
 
-- **Built-in MCP server** — `Engine/Plugins/Experimental/ModelContextProtocol`, first-party, experimental, off by default. Agents can drive the editor over `http://127.0.0.1:8000/mcp`
+- **Unreal MCP on by default** — plugin, `AllToolsets` (43 toolsets, including `ShellToolset` and `FileSystemToolset`) and server auto-start; new `-ModelContextProtocolPort`, four tool-search tools, **agent skills** served over MCP
+- **Engine libraries as tools** — ~2,550 `AICallable` functions (5.8: ~280); the Python Sequencer/UMG/object toolsets were replaced by `LevelSequenceEditorSubsystem`, `ControlRigSequencerEditorLibrary`, `WidgetBlueprintEditorSubsystem`, `ObjectToolset` and others; `ConsoleSubsystem` and `PythonScriptingTools` for console and Python
+- **Agent mode** — `-AgentMode` (unattended, result file, exit codes), `-AgentCapture` / `Agent.PerfCapture`, `Engine/Extras/AgentTools/` (crash triage, trace top, log digest, MCP smoke test)
+- **MegaLights needs hardware ray tracing** (the distance-field path is gone); HWRT is inline-only; `r.MegaLights.MinSampleWeight` / `LightAttenuationFalloff` → `r.LightCulling.*`
+- **VSM SPCSS** — a faster soft-shadow method for directional lights, used by Low/Medium shadow scalability
+- Experimental **Lumen World Cache** and **LumenPT** (off); **Nanite translucency** opt-in cvars; **Network Waste** view in Insights (Iris only). Iris is still opt-in
+- Default DDC graph is Zen only
+
+### What 5.8 changed
+
+Still current on the 5.8 deltas, not 5.3-era advice:
+
+- **Built-in MCP server** — `Engine/Plugins/Experimental/ModelContextProtocol`, first-party, experimental, off by default in 5.8 (on in 5.9). Agents can drive the editor over `http://127.0.0.1:8000/mcp`
 - **Iris is production-ready** (Experimental through 5.7) — with the real enable path, not the blog version
 - **Lumen Lite** — new Medium GI tier, ~2× faster than high quality, targets 60 fps on PS5/handhelds. **SSGI is deprecated** in its favour
 - **MegaLights production-ready** — much lower noise, early cull by light power
@@ -140,7 +153,7 @@ mkdir -p .claude/hooks
 cp ~/.claude/skills/ue-mcp/hooks/editor-lock.py .claude/hooks/
 ```
 
-Then add `PreToolUse`, `PostToolUse` and `PostToolUseFailure` hooks on `mcp__unreal__call_tool|Bash|PowerShell` to `.claude/settings.json`, calling `python "$CLAUDE_PROJECT_DIR/.claude/hooks/editor-lock.py" pre` / `post`. The full snippet, the env vars, how to tune the patterns and a pipe test are in [`skills/ue-mcp/references/parallel-sessions.md`](skills/ue-mcp/references/parallel-sessions.md). The lock file goes to `<your .uproject dir>/Saved/AgentLock.json`; `python .claude/hooks/editor-lock.py status|release` inspects or clears it.
+Then add `PreToolUse`, `PostToolUse` and `PostToolUseFailure` hooks on `mcp__unreal(-mcp)?__call_tool|Bash|PowerShell` to `.claude/settings.json` (`GenerateClientConfig` names the server `unreal-mcp`), calling `python "$CLAUDE_PROJECT_DIR/.claude/hooks/editor-lock.py" pre` / `post`. The full snippet, the env vars, how to tune the patterns and a pipe test are in [`skills/ue-mcp/references/parallel-sessions.md`](skills/ue-mcp/references/parallel-sessions.md). The lock file goes to `<your .uproject dir>/Saved/AgentLock.json`; `python .claude/hooks/editor-lock.py status|release` inspects or clears it.
 
 The scene probe is C++ you add to your project: copy [`skills/ue-mcp/templates/SceneProbe/`](skills/ue-mcp/templates/SceneProbe/) into your modules and do a full build — see [`scene-probe.md`](skills/ue-mcp/references/scene-probe.md).
 
@@ -207,22 +220,22 @@ Rules and formats: [CONTRIBUTING.md](CONTRIBUTING.md).
 - Tell you to measure before optimizing, and refuse to call something fixed without a before/after
 - Give a decision tree with an explicit recommendation, not a survey of options
 - Name the cheapest fix first and say what each one trades away
-- Flag experimental features as experimental (Mesh Terrain, native Nanite RT, prefiltered distant VSM)
+- Flag experimental features as experimental (Mesh Terrain, Nanite RT modes, prefiltered distant VSM, Lumen World Cache / LumenPT)
 - Point at the engine source rather than assert a cvar from memory
 
 **Won't:**
 - Guarantee a cvar name without you having an engine source tree to check against. With a Launcher-only install, the skills fall back to runtime verification (`DumpConsoleCommands`, console autocomplete) and say which method they used
 - Cover Blueprint-only workflows in depth — the bias is C++ with Blueprint at the leaves
 - Cover audio, physics, or animation beyond what cinematics needs. Contributions welcome
-- Compile the C++ templates for you — `SceneProbe` is written against 5.8 engine APIs but must be built in your project
+- Compile the C++ templates for you — `SceneProbe` is written against 5.8 engine APIs (headers re-checked in 5.9.0) but must be built in your project
 
 ---
 
 ## Engine version
 
-Written and verified against **UE 5.8 / 5.8.1**; re-checked against the 5.8.2 → 5.8.4 hotfix diff (no API or behaviour change the skills rely on; one MCP note added).
+Written and verified against **UE 5.8 / 5.8.1**, re-checked against the 5.8.2 → 5.8.4 hotfix diff, then **re-verified against UE 5.9.0** (`5.9.0-release`): every cvar, symbol and tool name the skills quote was grepped in the 5.9.0 tree and compared with 5.8.4. Renamed or removed items are marked with both names; field notes keep the version they were seen on.
 
-Most content holds for 5.5+, but 5.8-specific items are marked as such. Anything Epic renames will drift — which is exactly why every skill leads with "grep the source first" rather than asking you to trust the table.
+Most content holds for 5.5+, but 5.8- and 5.9-specific items are marked as such. Anything Epic renames will drift — which is exactly why every skill leads with "grep the source first" rather than asking you to trust the table.
 
 If you're on a different version, the skills still work: the methodology, decision trees, and symptom tables are version-independent. Only the cvar names need checking, and the skills tell the agent to check them.
 

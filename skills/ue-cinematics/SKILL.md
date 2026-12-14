@@ -1,12 +1,12 @@
 ---
 name: ue-cinematics
-description: Unreal Engine 5.8 cinematics and in-engine dialogue direction — breaking a scene into beats, blocking actors on marks, camera coverage (axis/180, OTS, singles, reverse pairs), lenses and depth of field on CineCamera, cutting dialogue, creature/boss reveals, choosing and editing animation (FK Control Rig additive layers, bake to AnimSequence), Level Sequences built over MCP, runtime playback from C++, and reviewing shots by frames and numbers. Use when staging a cutscene or dialogue scene, placing or cutting cameras, fixing "flat"/"amateur" cinematics, picking or tweaking animation for a scene, or driving Sequencer from an agent.
+description: Unreal Engine 5.9 cinematics and in-engine dialogue direction — breaking a scene into beats, blocking actors on marks, camera coverage (axis/180, OTS, singles, reverse pairs), lenses and depth of field on CineCamera, cutting dialogue, creature/boss reveals, choosing and editing animation (FK Control Rig additive layers, bake to AnimSequence), Level Sequences built over MCP (5.9 native Sequencer tools and Epic's Sequencer agent skills), runtime playback from C++, and reviewing shots by frames and numbers. Use when staging a cutscene or dialogue scene, placing or cutting cameras, fixing "flat"/"amateur" cinematics, picking or tweaking animation for a scene, or driving Sequencer from an agent.
 license: MIT
 metadata:
-  engine: "Unreal Engine 5.8"
+  engine: "Unreal Engine 5.9"
 ---
 
-# UE 5.8 Cinematics — direction, cameras, animation
+# UE 5.9 Cinematics — direction, cameras, animation
 
 The agent works as director, layout artist and editor at once: it reads the scene, decides what the
 audience must feel at every beat, blocks the actors, places cameras, cuts, casts animation, builds it in
@@ -15,19 +15,20 @@ Sequencer over MCP and reviews the result frame by frame.
 Two references carry the detail — load the one you need:
 - [references/craft.md](references/craft.md) — sourced, numbered craft rules (axis, eyelines, lenses, cutting,
   lighting, proxemics, reveal template, per-shot checklist). Every rule has a source URL or a `[synth]` tag.
-- [references/engine-api.md](references/engine-api.md) — engine-verified API: all 339 animation MCP tools, Python
-  library names, runtime C++, CineCamera defaults, frame rendering. Items not provable from source are marked UNVERIFIED.
+- [references/engine-api.md](references/engine-api.md) — engine-verified API: the 5.9 Sequencer tool providers
+  (~720 tools) with the 5.8 Python tool names mapped onto them, behaviour gotchas, runtime C++, CineCamera defaults,
+  frame rendering. Items not provable from source are marked UNVERIFIED.
 
 ## Ground truth rule (read first)
 
-Grep the engine source before quoting an API. The Sequencer Python surface moved a lot between 5.4 and 5.8
-(custom bindings, deprecated `SequencePlayer`, `AddSpawnableFrom*` moved to a subsystem). See
-[Finding the engine source](#finding-the-engine-source).
+Grep the engine source before quoting an API: the Sequencer scripting surface moved a lot between 5.4 and 5.9 (custom
+bindings, deprecated `SequencePlayer`, 5.9 native tools). See [Finding the engine source](#finding-the-engine-source).
 
 ```bash
 grep -n "static.*(" Engine/Plugins/Animation/ControlRig/Source/ControlRigEditor/Public/ControlRigSequencerEditorLibrary.h
-grep -rn "tool_call" Engine/Plugins/Experimental/Toolsets/AnimationAssistantToolset/Content/Python/animation_toolset/toolsets/ | wc -l
-sed -n '3600,3640p' Engine/Config/BaseEngine.ini     # CineCamera filmback/lens presets and defaults
+grep -c "AICallable" Engine/Plugins/MovieScene/LevelSequenceEditor/Source/LevelSequenceEditor/Public/LevelSequenceEditorSubsystem.h
+ls Engine/Plugins/Experimental/Toolsets/AnimationAssistantToolset/Content/Python/animation_toolset/skills/   # Epic's agent skills
+grep -n "CineCameraSettings" Engine/Config/BaseEngine.ini   # CineCamera filmback/lens presets and defaults
 ```
 
 ## Be honest about quality before starting
@@ -122,55 +123,78 @@ Detail and timings: craft.md §7.
 
 ## Building it in Sequencer over MCP
 
-Toolsets (in `AllToolsets` via `AnimationAssistantToolset`): `SequencerTools`, `SequencerKeyframingTools`,
-`SequencerControlRigTools`, `ControlRigTools`, `SequencerOutlinerTools`, `SequencerImportExportTools`,
-`SequencerCustomBindingTools`, `SequencerConditionTools`. `SequencerAnimMixerToolset` is **not** in
-AllToolsets and needs the Experimental `MovieSceneAnimMixer` plugin.
+**5.9:** the Sequencer tools are the engine's scripting libraries, called as `Provider.Method` with camelCase JSON
+arguments (`bSpawnable` keeps its `b`): `LevelSequenceEditorSubsystem` (open, play, scrub — async —, bindings,
+cameras, clipboard), `LevelSequenceEditorBlueprintLibrary` (focused-sequence state, selection),
+`MovieScene{Sequence,Binding,Track,Section}Extensions` (structure, ranges, keys), `ControlRigSequencerEditorLibrary`,
+`SequencerToolsFunctionLibrary` (FBX, AnimSequence export) — the toolset registry exposes every loaded class with
+`AICallable` functions (`ToolsetRegistry/Private/ToolsetRegistry/ManifestBaker.cpp`). `AnimationAssistantToolset` (in
+`AllToolsets`) adds `ControlRigTools` (rig assets), `SequencerDirectorToolset` (Director Blueprint events) and the
+agent skills; ~720 Sequencer/Control Rig tools in all. 5.8 had 339 Python tools in eight toolsets
+(`SequencerTools`, `SequencerControlRigTools`, …); engine-api.md §1 maps the old names to the new ones.
+`SequencerAnimMixerToolset` (one tool, `add_control_rig_to_layer`) is still outside AllToolsets and needs the
+Experimental `MovieSceneAnimMixer` plugin.
 
-Gotchas that cost hours (all verified in source — engine-api.md §1.10):
-- **All frames are display-rate frames.** Never call `set_tick_resolution` on a sequence with keys.
-- **Open the sequence first** (`open_sequence`) — playback, camera, selection and layer tools act on the focused one.
+**Load Epic's agent skills first** (`AgentSkillToolset.ListSkills` / `GetSkills`): `sequencer_core`, then
+`sequencer_camera`, `sequencer_control_rig`, `sequencer_bindings`, `sequencer_keyframing`, `sequencer_import_export`,
+`sequencer_gameplay`, `director`, `sequencer_anim_tools` (source: `AnimationAssistantToolset/Content/Python/
+animation_toolset/skills/`). They are the vendor's manual for these tools; the list below adds what they leave out
+or what cost hours in practice. Verified in source unless marked — engine-api.md §1.
+
+- **All frames are display-rate frames**, end frames exclusive. Never change the tick resolution of a sequence
+  with keys.
+- **Open the sequence first** (`LevelSequenceEditorSubsystem.OpenLevelSequenceAsync`; 5.8 `open_sequence`) — playback,
+  camera, selection and Control Rig tools act on the focused one. **Await every `...Async`** (open, scrub, play,
+  `ForceUpdateAsync`, `WaitForEvaluationAsync`) before reading a pose or capturing: a returned setter is not an
+  evaluated frame.
 - **One CineCameraActor per shot**, each with its own camera-cut section. Teleporting one camera between shots
   without a cut smears the frame (temporal history is only reset on a cut).
-- `create_camera` spawns at the current viewport pose, **locks the viewport to it**, and auto-creates a cut
-  section only for the first camera. Add later cuts by hand; eject the pilot lock before deleting a camera.
-- `add_actors` already adds a transform track; a second transform track cannot be keyed — find, don't add.
-- **`bake_to_control_rig` is destructive**: deletes every Control Rig track on the binding and disables the
-  animation track. It replaces the clip with editable keys; it is not a layer.
-- **Additive editing of a clip** = native FK Control Rig in layered mode. The MCP track tool only takes a
-  Control Rig *asset*, so call the library directly:
-  `unreal.ControlRigSequencerLibrary.find_or_create_control_rig_track(world, seq, unreal.FKControlRig, binding, is_layered_control_rig=True)`.
-  The value/key tools then find it with `control_rig_asset_path="FKControlRig"`.
-- **Bake** the result with `SequencerTools.export_anim_sequence` (new AnimSequence on the same skeleton);
-  for spawnables that exist only in the open Sequencer use `ControlRigSequencerLibrary.export_anim_sequence_from_sequencer`.
+- `CreateCameraBinding(bSpawnable)` (5.8 `create_camera`) spawns at the current viewport pose, **pilots the viewport**,
+  adds a Camera Cut track if absent, and its default transform section **overrides any spawn pose** — place a
+  camera only by keying that transform track. Later cuts: add sections and bind them with
+  `MovieSceneSectionExtensions.SetCameraCutBinding(section, cameraBindingProxy, rootSequence)`; set each range
+  explicitly. Eject the pilot lock before deleting a camera.
+- `AddActors` already adds a transform track; a second transform track cannot be keyed — find, don't add.
+- **`BakeToControlRigFromReference` is destructive** (5.8 `bake_to_control_rig`): deletes every Control Rig track on
+  the binding and disables the animation track. It replaces the clip with editable keys; it is not a layer.
+- **Additive editing of a clip** = native FK Control Rig in layered mode:
+  `ControlRigSequencerEditorLibrary.FindOrCreateControlRigTrackFromReference(world, seq,
+  MakeControlRigReference("/Script/ControlRig.FKControlRig"), binding, bIsLayeredControlRig=true)`. Find it again with
+  `FindControlRigTracks(seq, ref)` — 5.9 has no name-substring matching. The class-argument
+  `FindOrCreateControlRigTrack` / `BakeToControlRig` are deprecated in 5.9; on 5.8 call
+  `unreal.ControlRigSequencerLibrary.find_or_create_control_rig_track(world, seq, unreal.FKControlRig, binding,
+  is_layered_control_rig=True)` and address it with `control_rig_asset_path="FKControlRig"`.
+- **Bake** the result with `SequencerToolsFunctionLibrary.ExportAnimSequence` (new AnimSequence on the same skeleton);
+  for spawnables that exist only in the open Sequencer use `ControlRigSequencerEditorLibrary.ExportAnimSequenceFromSequencer`.
 - **MetaHuman:** never switch the body mesh to `ANIMATION_SINGLE_NODE` to hold a pose — the face follows the body only on
   the normal anim path and the head detaches. To review a pose, place a `LevelSequenceActor` with
   `playback_settings.auto_play=True` and a low `play_rate` (auto-play lives in `playback_settings`, not on the actor).
 - A clip pose does not evaluate in the **editor** world (components do not tick) — measure bones in PIE; and use
   `set_animation_mode()`, not `set_editor_property("animation_mode")`. Bone world positions of a clip:
-  `AnimationLibrary.find_bone_path_to_root` + `get_bone_pose_for_time` along the chain.
+  `AnimationLibrary.find_bone_path_to_root` + `get_bone_pose_for_time` along the chain; inside an open sequence 5.9 has
+  `ControlRigSequencerEditorLibrary.GetSkeletalMeshComponentWorldTransforms(Async)`.
 - No paired "offer/take hand" clips exist in Paragon packs; build from single clips + a layered FK rig, solving the arm
   numerically (coordinate descent on upperarm/lowerarm controls toward the target hand).
-- Tool errors do not raise: a failed tool returns the type default (`False`, `None`). Check every return.
-- **`set_camera_cut_binding` fails in 5.8.2** (`unreal.Guid(str)` takes no arguments). Set the section property
-  instead: `ObjectTools.set_properties(section, {"CameraBindingID": {"guid": "<binding guid>", "sequenceId": 0,
-  "resolveParentIndex": -1}})`, then read it back.
+- **Errors:** 5.9 native tools raise with the reason — read it before retrying. 5.8 Python tools did not raise: a
+  failed tool returned the type default (`False`, `None`), so check every return there. 5.8 workarounds (camera-cut
+  binding in 5.8.2, FK rig lookup): engine-api.md §1.5.
 - **A spawnable CineCamera already owns three keyed tracks** on its component binding (focal length, aperture,
   manual focus distance). Edit those (remove the key, set the default); adding your own duplicates makes Sequencer
-  average them. `set_properties` on the spawned instance keeps `Filmback` but loses `CurrentFocalLength` on respawn.
+  average them. Setting properties on the spawned instance keeps `Filmback` but loses `CurrentFocalLength` on respawn.
 - Limit each camera's **spawn track section to its own shot**, so the other cameras' editor meshes never appear in
   review frames.
-- `CaptureViewport` ignores Game View and needs `captureTransform`; pass the shot camera's transform — the FOV comes
-  from the camera the viewport is locked to. Editor sprites still show; good enough for layout, not for final look.
+- Capture: 5.9 `SceneCaptureToolset.CaptureEditorViewport` with the viewport locked to the cut. 5.8 `CaptureViewport` ignored
+  Game View and needed `captureTransform` (the shot camera's). Editor sprites may show: layout yes, final look no.
 - **Editor-crashing calls (assert, not exception):** `unreal.SequencerTools.get_bound_objects(..., SequencerScriptingRange())`
-  with the default open range; `Exporter.run_asset_export_task` with a `None` object. Find spawned actors in the world
-  instead, and guard every export. Save the sequence after each step — a crash takes all unsaved tracks.
-- **Niagara in a sequence:** spawn a temp `NiagaraActor` from the system asset, `add_spawnable_from_instance`, destroy
-  the temp, `seq.add_possessable(spawned.niagara_component)` for the child binding, add `MovieSceneNiagaraSystemTrack`
+  with the default open range; `Exporter.run_asset_export_task` with a `None` object (both seen on 5.8). Find spawned
+  actors with `GetBoundObjectsForBinding` or in the world instead, and guard every export. Save the sequence after
+  each step — a crash takes all unsaved tracks.
+- **Niagara in a sequence:** spawn a temp `NiagaraActor` from the system asset, add it as a spawnable from the instance,
+  destroy the temp, `seq.add_possessable(spawned.niagara_component)` for the child binding, add `MovieSceneNiagaraSystemTrack`
   and set the section to `NiagaraAgeUpdateMode.DESIRED_AGE`, so frame-by-frame renders do not run the effect fast.
 - **Retargeting onto a non-standard skeleton** (HumanIK `Character1_*`, Mixamo, custom): `apply_auto_generated_retarget_definition`
   returns False — add the chains by hand with the *same chain names* as the source rig, then `AutoMapChains(EXACT)`,
-  `AutoAlignAllBones(TARGET)` and `IKRetargetBatchOperation.run_batch_retarget` (`DuplicateAndRetarget` is deprecated in 5.8).
+  `AutoAlignAllBones(TARGET)` and `IKRetargetBatchOperation.run_batch_retarget` (`DuplicateAndRetarget` is deprecated since 5.8).
 
 ## Final render without Movie Render Queue
 
@@ -182,7 +206,7 @@ Export VO with `SoundExporterWAV`, mix by line start times in ffmpeg, mux with t
 decor (PCG "generate on demand") is absent in the editor world: call `PCGComponent.generate(True)` before rendering and
 never save the map afterwards.
 
-Recipes (skeletal clip + FK additive layer + bake; camera + cut + lens/focus keys): engine-api.md §1.11–1.12.
+Recipes (skeletal clip + FK additive layer + bake; camera + cut + lens/focus keys): engine-api.md §1.6–1.7.
 
 ## Playing it at runtime (C++)
 
@@ -195,8 +219,9 @@ are evaluated per client and do not replicate. Detail: engine-api.md §2.
 
 ## Reviewing — frames and numbers, not adjectives
 
-- **Frames without PIE:** `set_lock_camera_cut_to_viewport(True)`, set the playhead, `force_update()`, take a
-  viewport screenshot on a later tick; tile frames into one contact sheet per pass. Movie Render Queue is off
+- **Frames without PIE:** `SetLockCameraCutToViewportAsync(true)`, `SetPlayheadFrameAsync(frame)`, `ForceUpdateAsync`,
+  each awaited, then `SceneCaptureToolset.CaptureEditorViewport` (5.8 Python: `set_lock_camera_cut_to_viewport(True)`,
+  set the playhead, `force_update()`, screenshot on a later tick); tile frames into one contact sheet per pass. Movie Render Queue is off
   by default and its legacy executor starts PIE — avoid it in a shared editor.
 - **Numbers per shot** (log them, compare to the kit): camera side of the axis
   (sign of `cross(B−A, Cam−A).Z` constant across the exchange), angle and lens delta to the previous shot of
@@ -209,7 +234,7 @@ are evaluated per client and do not replicate. Detail: engine-api.md §2.
 | Engine type | Where the source lives |
 |---|---|
 | **Source build** | The `EngineAssociation` GUID in the `.uproject` maps to a path under `HKCU:\SOFTWARE\Epic Games\Unreal Engine\Builds` (Windows) or `~/.config/Epic/UnrealEngine/Install.ini` (Linux). |
-| **Launcher install** | `EngineAssociation` is a version string (`"5.8"`). Path under `HKLM:\SOFTWARE\EpicGames\Unreal Engine\<version>` → `InstalledDirectory`. Plugin Python (the MCP toolsets) ships with it; C++ private sources do not. |
+| **Launcher install** | `EngineAssociation` is a version string (`"5.9"`). Path under `HKLM:\SOFTWARE\EpicGames\Unreal Engine\<version>` → `InstalledDirectory`. Plugin Python (agent skills, ControlRigTools) and public headers with the `AICallable` tools ship with it; C++ private sources do not. |
 
 ## Related
 

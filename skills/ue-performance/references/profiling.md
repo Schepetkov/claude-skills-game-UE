@@ -1,4 +1,4 @@
-# Profiling reference — UE 5.8
+# Profiling reference — UE 5.8 / 5.9
 
 ## First capture, step by step
 
@@ -127,9 +127,32 @@ recompileshaders listtypes      # now reports PermutationCount
 
 Material Editor and Material Instance Editor show a **Total Shaders** viewport overlay. `UMaterialEditingLibrary::ListShaders` exposes the same to editor script — usable for an automated audit of the worst offenders.
 
-5.8 cut permutations across volumetric fog, VSM, Substrate, MegaLights and Lumen, and reduced LTO link time on Clang. If compile times are still bad after upgrading, suspect DDC configuration before suspecting content.
+5.8 cut permutations across volumetric fog, VSM, Substrate, MegaLights and Lumen, and reduced LTO link time on Clang. If compile times are still bad after upgrading, suspect DDC configuration before suspecting content. 5.9: the default DDC graph in `BaseEngine.ini` is Zen only (the file-system Local/Shared nodes left the Default graph) — a project that overrides the graph with a stale shared path will miss every time.
+
+## Streaming (5.8)
+
+- Streamable Manager just-in-time async loading: opt in with `UE_ENABLE_STREAMABLE_JIT_ASYNC_LOADING=1` + `bUseJustInTimeAsyncLoader=true`; tune with `s.StreamableJITAsyncLoadingInitialBatchingFactor` (default `0.25`).
+- HLOD visibility updates are ~139× faster (Epic's CitySample number), with SSIM perceptual diff avoiding needless rebuilds.
+- PCG runtime generation scheduler cut game-thread cost up to 30%; `pcg.RuntimeGeneration.TimeBetweenRuntimeGenSchedulerTicks` reduces scheduling overhead further.
+- D3D12 buffer allocators support async pool pre-allocation on background threads.
 
 ## Automation
 
 - Epic's **Automated Performance Tests** framework feeds a runtime-trends view in Horde analytics (improved in 5.8). That's the hook for tracking regressions in CI rather than re-measuring by hand.
 - Insights annotations (5.8) persist to sidecar `.ini` files next to the trace — annotate a baseline capture once and reuse it as the reference.
+
+## Agent runs (5.9)
+
+- `-AgentMode` (or `UE_AGENT_MODE=1`) = unattended run for a machine: implies `-unattended -nosplash -nopause`,
+  `-RenderOffScreen` (unless `-nullrhi`), JSON stdout, no modal dialogs, a logged seed (`-AgentSeed=`), a result file
+  `Saved/Logs/<exe>-<pid>.result.json` and documented exit codes (`Core/Public/Misc/AgentMode.h`, `RunResult.h`).
+- `-AgentCapture=<name> [-AgentPerf=<s>] [-AgentCaptureExit]`, or console `Agent.Capture <name> [frames]` /
+  `Agent.PerfCapture <s> [name]`: settle, screenshot + context JSON, then frame/game/render/GPU ms with
+  avg/p50/p95/p99/max in `Saved/Agent/<name>.perf.json` (`Engine/Private/AgentCapture.cpp`). Replaces the CSV parsing
+  of a `-csvCaptureFrames` run (SKILL.md) for a quick number; keep `-csvCaptureFrames` when you need per-stat columns.
+- Over MCP, `PerfToolset` (in AllToolsets): `CsvProfilerToolset` (`GetCsvInfo`, `TopStats`, `ReduceStat` with
+  P50–P99, `ReadStatValues`, `ListEvents` on a `.csv`/`.csv.bin`), `StatsToolset` (`GetFrameTimings`, `GetFrameTree`,
+  `GetStatCounters`), `GpuProfilerToolset.TriggerGPUProfile`, `MemoryToolset.GetProcessMemory`.
+- Traces and logs as text: `Engine/Extras/AgentTools/ue_trace_top.py <file.utrace>` (top CPU scopes via `TraceQuery`,
+  build it first), `ue_log_digest.py <log> [--baseline <older log>]` (distinct errors, flood categories, only new ones).
+- Epic's project template `Engine/Extras/AgentTools/ProjectTemplate/AGENTS.md` describes the intended loop.

@@ -1,10 +1,31 @@
-# Unreal MCP — field notes (UE 5.8.x, verified in a live project)
+# Unreal MCP — field notes (seen in UE 5.8.x on a live project; tool names mapped to 5.9 below)
 
-Things the tool schemas do not tell you. Each one cost at least one lost cycle in production use.
+Things the tool schemas do not tell you. Each one cost at least one lost cycle in production use. The notes were
+written against 5.8 tool names; the behaviour underneath (saving, PIE, LFS, capture limits) is engine behaviour and
+still applies unless a line says otherwise.
+
+## 5.8 → 5.9 tool names
+
+5.9 replaced most Python toolsets with C++ ones and exposed engine libraries directly. Verified in 5.9.0 source;
+check `describe_tools` for exact parameter names.
+
+| 5.8 | 5.9 |
+|---|---|
+| `ObjectTools.get_properties` / `set_properties` / `list_properties` | `ObjectToolset.GetProperties` / `SetProperties(Instance, Values, bOverrideUnchangedValues)` / `ListProperties` (`Values` is still a JSON string) |
+| `AssetTools.save_assets [...]`, `is_dirty` | `AssetToolset.SaveAsset(AssetPath)`, `IsDirty`; `LevelToolset.SaveCurrentLevel`, `SaveActor` |
+| `ActorTools.set_actor_transform` | `ActorToolset.SetActorTransform` |
+| `DataTableTools.set_rows` | `DataTableToolset.SetRows` |
+| `EditorAppToolset.CaptureViewport` | removed — `SceneCaptureToolset.CaptureEditorViewport` / `CaptureGameViewport` / `Capture` |
+| `UMGToolSet.CreateWidgetBlueprint`, `AddWidget`, `CompileWidgetBlueprint`, `GetWidgets` | `WidgetBlueprintEditorSubsystem.CreateWidgetBlueprint`, `CreateAndAddWidget`, `CompileWidgetBlueprint`, `GetWidgets` (`UMGToolSet` plugin removed) |
+| `SemanticSearchToolset` | removed |
+| `SequencerTools.*`, `SequencerKeyframingTools.*`, `SequencerControlRigTools.*`, … (Python) | engine libraries — see `ue-cinematics` references/engine-api.md §1 |
+| Python toolsets `scene`, `asset`, `actor`, `object`, `material` under `editor_toolset/toolsets/*.py` | gone; C++ classes in `EditorToolset/Source/EditorToolset/Private/*Toolset.h`. Python left: `PythonScriptingTools` |
+| no console/Python tool — write a `RunConsole` | `ConsoleSubsystem.RunConsoleCommand` (refuses `py`, returns only log category names), `GetCVarValue`, `SetCVarValue`, `SearchCVars`; `PythonScriptingTools.execute_python` (returns the last expression's value; call `read_me` first) |
+| `describe_toolset` | `describe_toolsets` + `describe_tools` |
 
 ## Calling tools
 
-- `call_tool` takes the full dotted `toolset_name` (from `list_toolsets`) and the `tool_name` **without** the prefix.
+- `call_tool` takes `toolset_name` (from `list_toolsets`), `tool_name` **without** the prefix, and `arguments` (an object).
 - Object refs are full object paths (`/Game/X/A.A`, `/Game/Map.Map:PersistentLevel.Actor_0`); a package path is rejected.
 - `ObjectTools.set_properties`: `values` is a **JSON string**, not an object (an object silently returns False). Keys are
   lowerCamelCase (`list_properties` gives the schema). Several keys may apply only partly and still return true — read back.
@@ -14,10 +35,11 @@ Things the tool schemas do not tell you. Each one cost at least one lost cycle i
 - A `TMap` in a DataAsset is written **whole**: a partial map does not add keys.
 - Over a raw JSON-RPC client every parameter is required, defaults included (`CaptureViewport` wants `captureTransform`,
   all six `annotations` fields and `bShowUI`). Session id = `Mcp-Session-Id` header of `initialize`.
-- Tool names and args: grep `def ` in `Engine/Plugins/Experimental/Toolsets/EditorToolset/Content/Python/editor_toolset/toolsets/*.py`.
-- Python toolsets (`scene`, `asset`, `actor`, `object`, `material`…) appear only with `PythonScriptPlugin` enabled.
-  Transforms there are `location` / `rotation{pitch,yaw,roll}` / `scale`; a quaternion is accepted and ignored;
-  `set_actor_transform` with one field resets the others.
+- Tool names and args: 5.8 — grep `def ` in `EditorToolset/Content/Python/editor_toolset/toolsets/*.py`; 5.9 — grep
+  `AICallable` in `EditorToolset/Source/EditorToolset/Private/*Toolset.h`, or `describe_tools`.
+- 5.8 only: the Python toolsets (`scene`, `asset`, `actor`, `object`, `material`…) appear only with `PythonScriptPlugin`
+  enabled. Transforms there are `location` / `rotation{pitch,yaw,roll}` / `scale`; a quaternion is accepted and ignored;
+  `set_actor_transform` with one field resets the others (not re-checked on the 5.9 C++ `SetActorTransform`).
 
 ## Saving
 
@@ -87,7 +109,9 @@ Things the tool schemas do not tell you. Each one cost at least one lost cycle i
 - After a crash the next launch blocks on an invisible "restore packages" dialog: move `Saved/Autosaves` aside.
 - A modal "Save Content" / "Check Out" dialog on `CloseMainWindow` hangs MCP for everyone; save first, then close.
 - Port 8000 may belong to another project's editor: check the process **command line** before trusting it. Second editor:
+  5.9 — `-ModelContextProtocolPort=8001`; 5.8 —
   `-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]:ServerPortNumber=8001`.
+  In 5.9 every editor auto-starts a server, so a second editor without its own port fails to bind and has no MCP.
   After an editor exits, 8000 frees with a delay — "HttpListener unable to bind" means wait for it.
 - Any running editor of the same engine holds the Live Coding mutex: `Build.bat … -NoHotReloadFromIDE`.
 - **Live Coding:** touching any `.h` (UCLASS or not) → full build with the editor closed. Live Coding patches every source
@@ -160,7 +184,11 @@ Things the tool schemas do not tell you. Each one cost at least one lost cycle i
   `get_frame_count()` moved.
 - Asset thumbnails without an engine: the package embeds a PNG/JPEG (`\x89PNG…IEND`, `FFD8…FFD9` from the end), BGR.
 
-## Building a WBP over UMGToolSet
+## Building a WBP over UMGToolSet (5.8)
+
+In 5.9 the same operations live on `WidgetBlueprintEditorSubsystem` (`CreateWidgetBlueprint`, `CreateAndAddWidget`,
+`CompileWidgetBlueprint`, `GetWidgets`); parameter names changed — read `describe_tools`. The traps below (empty tree,
+inherited `BindWidget` fields, Overlay slot alignment, compile before PIE) are UMG behaviour and still apply.
 
 - `UMGToolSet.CreateWidgetBlueprint {folderPath, assetName, parentClass:{refPath:"/Script/<Module>.<Class>"}}` gives an
   **empty tree**: add the root (CanvasPanel/Overlay) with `AddWidget` without `parentWidget`; `BindWidget` fields of the
