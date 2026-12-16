@@ -1,6 +1,6 @@
 ---
 name: ue-cinematics
-description: Unreal Engine 5.9 cinematics and in-engine dialogue direction — breaking a scene into beats, blocking actors on marks, camera coverage (axis/180, OTS, singles, reverse pairs), lenses and depth of field on CineCamera, cutting dialogue, creature/boss reveals, choosing and editing animation (FK Control Rig additive layers, bake to AnimSequence), Level Sequences built over MCP (5.9 native Sequencer tools and Epic's Sequencer agent skills), runtime playback from C++, and reviewing shots by frames and numbers. Use when staging a cutscene or dialogue scene, placing or cutting cameras, fixing "flat"/"amateur" cinematics, picking or tweaking animation for a scene, or driving Sequencer from an agent.
+description: Unreal Engine 5.9 cinematics and in-engine dialogue direction — breaking a scene into beats, blocking actors on marks, camera coverage (axis/180, OTS, singles, reverse pairs), lenses and depth of field on CineCamera, cutting dialogue, creature/boss reveals, choosing and editing animation (FK Control Rig additive layers, bake to AnimSequence, AI-generated motion with Kimodo/AnimGenOffline and fixing what it gets wrong), Level Sequences built over MCP (5.9 native Sequencer tools and Epic's Sequencer agent skills), runtime playback from C++, and reviewing shots by frames and numbers. Use when staging a cutscene or dialogue scene, placing or cutting cameras, fixing "flat"/"amateur" cinematics, picking or tweaking animation for a scene, generating a new clip with AI (Kimodo) or fixing a generated one (open hands, wrist flips, cook crash), or driving Sequencer from an agent.
 license: MIT
 metadata:
   engine: "Unreal Engine 5.9"
@@ -18,6 +18,9 @@ Two references carry the detail — load the one you need:
 - [references/engine-api.md](references/engine-api.md) — engine-verified API: the 5.9 Sequencer tool providers
   (~720 tools) with the 5.8 Python tool names mapped onto them, behaviour gotchas, runtime C++, CineCamera defaults,
   frame rendering. Items not provable from source are marked UNVERIFIED.
+- [references/ai-motion-kimodo.md](references/ai-motion-kimodo.md) — AI-generated motion (Kimodo + AnimGenOffline,
+  Experimental): the engine's agent guides, setup and teardown before a cook, a recipe that worked, and the
+  after-generation checklist (flat fingers, wrist flips, props, seams) with a finger-copy snippet.
 
 ## Ground truth rule (read first)
 
@@ -164,6 +167,8 @@ or what cost hours in practice. Verified in source unless marked — engine-api.
   `FindOrCreateControlRigTrack` / `BakeToControlRig` are deprecated in 5.9; on 5.8 call
   `unreal.ControlRigSequencerLibrary.find_or_create_control_rig_track(world, seq, unreal.FKControlRig, binding,
   is_layered_control_rig=True)` and address it with `control_rig_asset_path="FKControlRig"`.
+- **New motion that no pack has:** generate it with Kimodo. Fingers come out flat (SOMA has no finger joints)
+  and the plugins must be out of the `.uproject` before a cook, see references/ai-motion-kimodo.md.
 - **Bake** the result with `SequencerToolsFunctionLibrary.ExportAnimSequence` (new AnimSequence on the same skeleton);
   for spawnables that exist only in the open Sequencer use `ControlRigSequencerEditorLibrary.ExportAnimSequenceFromSequencer`.
 - **MetaHuman:** never switch the body mesh to `ANIMATION_SINGLE_NODE` to hold a pose — the face follows the body only on
